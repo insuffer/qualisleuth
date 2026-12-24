@@ -104,15 +104,23 @@ async function readRequestText(c: Context, maxBytes: number): Promise<string> {
 async function readJsonWithLimit(c: Context, maxBytes: number): Promise<unknown> {
   const text = await readRequestText(c, maxBytes);
   if (!text.trim()) return {};
+  let parsed: unknown;
   try {
-    return JSON.parse(text) as unknown;
+    parsed = JSON.parse(text) as unknown;
   } catch {
     throw validation('请求体不是合法 JSON。');
   }
+  if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw validation('请求体必须是 JSON 对象。');
+  }
+  return parsed;
 }
 
 function idempotencyKey(c: Context): string | undefined {
   const value = c.req.header('idempotency-key')?.trim();
+  if (value && value.length > 200) {
+    throw validation('Idempotency-Key 过长（上限 200 字符）。');
+  }
   return value && value.length > 0 ? value : undefined;
 }
 

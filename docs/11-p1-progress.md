@@ -25,8 +25,8 @@
 
 ```text
 npm run ci
-Test Files  22 passed (22)
-Tests       206 passed (206)
+Test Files  23 passed (23)
+Tests       214 passed (214)
 eval:gate   ok:true
             synthetic: 23/23 passed (replacement_evidence)
             trace: 108 events / 3 cases / recovered 3 / failed 0 / hashChainValid true
@@ -54,3 +54,12 @@ built；npm audit 本地执行环境 registry 策略 403 未复核（CI runner �
 - 低危三项：`/api/health` 未认证只返回最小健康信息（ok/status/serverNow），policyId/Pi 摘要等详情需带凭据（demo 默认账号回落不算认证）；`createCase` owner 由服务端从登录 Principal 派生，请求 schema strict 拒绝客户端自报 owner/ownerName，前端建案表单负责人改为只读展示当前账号；demo reset 仅 quality_lead 可触发（其他角色 403，生产/SSO 仍 404 禁用），bootstrap 新增 `demoResetAllowed` 供 UI 显隐。
 - 新增三类只读探针（`src/server/demo-tools.ts`，与 SPI 一起注册为 `DEMO_PROBE_TOOLS`，Source Hub 网关白名单同步）：`xray.inspect_joints`（检验记录，S4、需范围确认，SMT 03 夹具）、`lab.cross_section`（QMS，S4、需范围确认，SMT 03 / 组装 01 夹具）、`equipment.query_logs`（SPC，S1/S4，RF-03 夹具）。参数 schema strict，未覆盖产线/设备 fail-closed 返回 error 不套用夹具；只报原始夹具值，空洞率/IMC/裂纹判定阈值标注待专家确认，不下合格结论；证据 limitations 标注合成夹具替代证据。Pi `probeSuggestions` 白名单自动覆盖新工具，通用探针支持 toolId+params 形式执行，6M1E 模板引用新探针（假设条数与默认 nextSteps 数量不变）。
 - 新增 `tests/low-risk-and-probes.test.ts` 10 用例；全量 22 文件 / 206 用例通过，eval gate 23/23，build 通过。`npm audit` 本地 registry 策略 403 未复核（CI runner 实测）。真实数据、真实准确率、生产部署仍暂缓；新探针为合成夹具替代证据，不证明真实产线效果。
+
+## 7. 2026-12-24 深挖 bug 轮（并发 / 幂等 / 畸形输入）
+
+- 工作流层 per-case 可重入互斥（AsyncLocalStorage）：写命令串行化，meta 快照读-改-写不并发交错。修复并发不同探针步骤状态被旧 meta 覆盖丢失、并发同一步骤重复登记事实；Pi 结尾 meta 段与 expireDue meta 段同样进锁，Pi 运行本身不持锁。
+- 建案全局串行分配 caseId：并发建案（不同幂等键）不再撞号 409 CASE_EXISTS。
+- 幂等 in-flight 校验请求哈希：同 key 不同请求体并发提交返回 409 IDEMPOTENCY_CONFLICT，不再静默返回第一个结果（建案与审批决定均覆盖）。
+- 非对象 JSON body（null/数组/字符串）统一 400 VALIDATION_FAILED，不再打成 500；Idempotency-Key 上限 200 字符。
+- 边界上限补齐：建案字段、假设 missingEvidence/toolIds、测量字段、scope 数组与 summary/units 均设上限。
+- 新增 `tests/bug-hunt.test.ts` 8 用例；全量 23 文件 / 214 用例通过，eval gate 23/23，build 通过。`npm audit` 本地 registry 策略 403 未复核（CI runner 实测）。

@@ -302,18 +302,18 @@ export const scopeTimeWindowSchema = z.object({
 
 export const scopeInfoSchema = z
   .object({
-    factories: z.array(z.string().min(1)).min(1),
-    lines: z.array(z.string().min(1)).min(1),
-    products: z.array(z.string().min(1)).min(1),
-    equipmentIds: z.array(z.string().min(1)),
-    lotIds: z.array(z.string().min(1)),
+    factories: z.array(z.string().min(1).max(200)).min(1).max(50),
+    lines: z.array(z.string().min(1).max(200)).min(1).max(50),
+    products: z.array(z.string().min(1).max(200)).min(1).max(50),
+    equipmentIds: z.array(z.string().min(1).max(200)).max(200),
+    lotIds: z.array(z.string().min(1).max(200)).max(5000),
     timeWindow: scopeTimeWindowSchema,
     batches: z.number().int().nonnegative(),
-    units: z.number().int().nonnegative(),
+    units: z.number().int().nonnegative().max(100_000_000),
     customerRisk: customerRiskSchema,
     confirmed: z.boolean(),
-    exclusions: z.array(z.string().min(1)),
-    summary: z.string().min(1),
+    exclusions: z.array(z.string().min(1).max(500)).max(100),
+    summary: z.string().min(1).max(2000),
   })
   .superRefine((scope, ctx) => {
     if (scope.batches !== scope.lotIds.length) {

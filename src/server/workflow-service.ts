@@ -10,6 +10,7 @@
  * - 已结案 / 归档的历史种子案件（0305 + 20 个归档）只读展示，不接受在线命令；
  * - 幂等键持久化在 SQLite `idempotency_keys`（跨重启有效）。
  */
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { randomUUID } from 'node:crypto';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -301,10 +302,10 @@ const DEFAULT_SOURCE_HEALTH: Record<string, SourceHealth> = {
 
 const createCaseSchema = z.object({
   title: z.string().trim().min(1).max(200),
-  product: z.string().trim().min(1),
-  defect: z.string().trim().min(1),
-  line: z.string().trim().min(1),
-  factory: z.string().trim().min(1),
+  product: z.string().trim().min(1).max(200),
+  defect: z.string().trim().min(1).max(200),
+  line: z.string().trim().min(1).max(200),
+  factory: z.string().trim().min(1).max(200),
   priority: prioritySchema,
   // owner 不接受客户端自报：由服务端从登录 Principal 派生（strict 拒绝 owner/ownerName 等多余字段）。
 }).strict();
@@ -312,19 +313,19 @@ const createCaseSchema = z.object({
 const addHypothesisSchema = z.object({
   category: hypothesisCategorySchema,
   statement: z.string().trim().min(1).max(500),
-  missingEvidence: z.array(z.string().trim().min(1)).optional(),
-  probeDescription: z.string().trim().optional(),
+  missingEvidence: z.array(z.string().trim().min(1).max(500)).max(50).optional(),
+  probeDescription: z.string().trim().max(1000).optional(),
   humanRequired: z.boolean().optional(),
-  toolIds: z.array(z.string().min(1)).optional(),
+  toolIds: z.array(z.string().min(1).max(100)).max(20).optional(),
 });
 
 const measurementSchema = z.object({
   stepId: z.string().min(1),
   value: z.number().finite(),
-  unit: z.string().optional(),
-  instrument: z.string().optional(),
-  measuredBy: z.string().optional(),
-  measuredAt: z.string().optional(),
+  unit: z.string().max(100).optional(),
+  instrument: z.string().max(100).optional(),
+  measuredBy: z.string().max(100).optional(),
+  measuredAt: z.string().max(64).optional(),
 });
 
 const reportDraftedTracePayloadSchema = z.object({
@@ -371,7 +372,11 @@ export class QualityWorkflowService {
 
   private readonly subscribers = new Set<Subscriber>();
   private lastBroadcastSeq = 0;
-  private readonly inflightIdempotency = new Map<string, Promise<unknown>>();
+  private readonly inflightIdempotency = new Map<string, { hash: string; promise: Promise<unknown> }>();
+  /** 工作流命令 per-case 串行队列：meta 快照读-改-写不并发交错（Harness 锁只串行化单个 Harness 命令）。 */
+  private readonly workflowQueues = new Map<string, Promise<void>>();
+  private readonly workflowLockContext = new AsyncLocalStorage<Set<string>>();
+  private createCaseQueue: Promise<void> = Promise.resolve();
   /** 读路径 / SSE 可见性索引：caseId → 工厂 / 产线 / 产品（重建自 SQLite 投影）。 */
   private readonly caseVisibility = new Map<string, { factory: string; line: string; product: string }>();
 
@@ -533,6 +538,123 @@ export class QualityWorkflowService {
         'FORBIDDEN',
         `账号角色 [${principal.roles.join(', ')}] 无权${action}（需要 qe / quality_supervisor / quality_lead 之一；auditor 等只读角色不能执行写命令）。`,
       );
+    }
+  }
+
+
+  /**
+   * 工作流层 per-case 互斥（可重入）：命令内部的 meta 读-改-写与多步 Harness 调用串行化，
+   * 避免并发命令用旧 meta 快照互相覆盖（步骤状态丢失 / 重复登记事实）。
+   * AsyncLocalStorage 记录已持有案件，嵌套调用（如 advanceToNextGate → executeProbe）直接执行不死锁。
+   */
+  private async withWorkflowCaseLock<T>(caseId: string, task: () => Promise<T>): Promise<T> {
+    const held = this.workflowLockContext.getStore();
+    if (held?.has(caseId)) return task();
+    const previous = this.workflowQueues.get(caseId) ?? Promise.resolve();
+    let release!: () => void;
+    const current = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const tail = previous.then(() => current);
+    this.workflowQueues.set(caseId, tail);
+    await previous;
+    const nextHeld = new Set(held ?? []);
+    nextHeld.add(caseId);
+    try {
+      return await this.workflowLockContext.run(nextHeld, task);
+    } finally {
+      release();
+      if (this.workflowQueues.get(caseId) === tail) {
+        this.workflowQueues.delete(caseId);
+      }
+    }
+  }
+
+  /* 写命令包装：统一经 per-case 锁串行化（实现见各 *Impl）。 */
+  decideApproval(
+    approvalId: string,
+    principal: Principal,
+    input: { decision: string; comment: string; reasonCode?: string },
+    idempotencyKey: string | undefined,
+  ) {
+    const row = this.db.getApprovalRow(approvalId);
+    if (!row) return this.decideApprovalImpl(approvalId, principal, input, idempotencyKey);
+    return this.withWorkflowCaseLock(row.case_id, () =>
+      this.decideApprovalImpl(approvalId, principal, input, idempotencyKey),
+    );
+  }
+
+  resubmitApproval(approvalId: string, principal: Principal) {
+    const row = this.db.getApprovalRow(approvalId);
+    if (!row) return this.resubmitApprovalImpl(approvalId, principal);
+    return this.withWorkflowCaseLock(row.case_id, () => this.resubmitApprovalImpl(approvalId, principal));
+  }
+
+  updateScopeDraft(caseId: string, payload: unknown, principal: Principal) {
+    return this.withWorkflowCaseLock(caseId, () => this.updateScopeDraftImpl(caseId, payload, principal));
+  }
+
+  advanceCase(caseId: string, toInput: string | undefined, principal: Principal) {
+    return this.withWorkflowCaseLock(caseId, () => this.advanceCaseImpl(caseId, toInput, principal));
+  }
+
+  submitScopeApproval(caseId: string, principal: Principal) {
+    return this.withWorkflowCaseLock(caseId, () => this.submitScopeApprovalImpl(caseId, principal));
+  }
+
+  continueRun(caseId: string, principal: Principal) {
+    return this.withWorkflowCaseLock(caseId, () => this.continueRunImpl(caseId, principal));
+  }
+
+  requestActionsApproval(caseId: string, principal: Principal) {
+    return this.withWorkflowCaseLock(caseId, () => this.requestActionsApprovalImpl(caseId, principal));
+  }
+
+  setPaused(caseId: string, principal: Principal, action: 'pause' | 'resume') {
+    return this.withWorkflowCaseLock(caseId, () => this.setPausedImpl(caseId, principal, action));
+  }
+
+  closeCase(caseId: string, principal: Principal, reason?: string) {
+    return this.withWorkflowCaseLock(caseId, () => this.closeCaseImpl(caseId, principal, reason));
+  }
+
+  addNote(caseId: string, textInput: string, principal: Principal) {
+    return this.withWorkflowCaseLock(caseId, () => this.addNoteImpl(caseId, textInput, principal));
+  }
+
+  addHypothesis(caseId: string, payload: unknown, principal: Principal) {
+    return this.withWorkflowCaseLock(caseId, () => this.addHypothesisImpl(caseId, payload, principal));
+  }
+
+  advanceToNextGate(caseId: string, principal: Principal, input: { resume?: boolean } = {}) {
+    return this.withWorkflowCaseLock(caseId, () => this.advanceToNextGateImpl(caseId, principal, input));
+  }
+
+  executeProbe(caseId: string, stepId: string, principal: Principal) {
+    return this.withWorkflowCaseLock(caseId, () => this.executeProbeImpl(caseId, stepId, principal));
+  }
+
+  submitMeasurement(caseId: string, payload: unknown, principal: Principal) {
+    return this.withWorkflowCaseLock(caseId, () => this.submitMeasurementImpl(caseId, payload, principal));
+  }
+
+  /** 建案全局串行：caseId 按现有最大编号分配，并发建案不撞号。 */
+  async createCase(payload: unknown, principal: Principal, idempotencyKey: string | undefined) {
+    const previous = this.createCaseQueue;
+    let release!: () => void;
+    const current = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const tail = previous.then(() => current);
+    this.createCaseQueue = tail;
+    await previous;
+    try {
+      return await this.createCaseImpl(payload, principal, idempotencyKey);
+    } finally {
+      release();
+      if (this.createCaseQueue === tail) {
+        this.createCaseQueue = Promise.resolve();
+      }
     }
   }
 
@@ -1250,7 +1372,12 @@ export class QualityWorkflowService {
     const requestHash = sha256Hex(requestPayload);
     const lookupKey = `${principal.userId}|${route}|${key}`;
     const inflight = this.inflightIdempotency.get(lookupKey);
-    if (inflight) return (await inflight) as T;
+    if (inflight) {
+      if (inflight.hash !== requestHash) {
+        throw conflict('IDEMPOTENCY_CONFLICT', `Idempotency-Key ${key} 已用于不同的请求体。`);
+      }
+      return (await inflight.promise) as T;
+    }
     const existing = this.db.getIdempotency(principal.userId, route, key);
     if (existing) {
       if (existing.request_hash !== requestHash) {
@@ -1272,7 +1399,7 @@ export class QualityWorkflowService {
       });
       return result;
     })();
-    this.inflightIdempotency.set(lookupKey, task);
+    this.inflightIdempotency.set(lookupKey, { hash: requestHash, promise: task });
     try {
       return await task;
     } finally {
@@ -1284,7 +1411,7 @@ export class QualityWorkflowService {
   /* Approval commands                                                   */
   /* ------------------------------------------------------------------ */
 
-  async decideApproval(
+  private async decideApprovalImpl(
     approvalId: string,
     principal: Principal,
     input: { decision: string; comment: string; reasonCode?: string },
@@ -1616,7 +1743,7 @@ export class QualityWorkflowService {
     await this.saveMeta(caseId, meta);
   }
 
-  async resubmitApproval(approvalId: string, principal: Principal) {
+  private async resubmitApprovalImpl(approvalId: string, principal: Principal) {
     const row = this.db.getApprovalRow(approvalId);
     if (!row) throw notFound(`审批 ${approvalId} 不存在。`);
     this.assertManaged(row.case_id);
@@ -1668,7 +1795,7 @@ export class QualityWorkflowService {
 
   /* ----------------------------- scope draft & S0→S2 ----------------- */
 
-  async updateScopeDraft(caseId: string, payload: unknown, principal: Principal) {
+  private async updateScopeDraftImpl(caseId: string, payload: unknown, principal: Principal) {
     this.assertManaged(caseId);
     this.assertCaseCommand(principal, caseId, '修改调查范围');
     const parsed = parseStatus(scopeInfoSchema, payload, '调查范围草稿');
@@ -1697,7 +1824,7 @@ export class QualityWorkflowService {
     return { data: await this.afterMutation(caseId) };
   }
 
-  async advanceCase(caseId: string, toInput: string | undefined, principal: Principal) {
+  private async advanceCaseImpl(caseId: string, toInput: string | undefined, principal: Principal) {
     this.assertManaged(caseId);
     this.assertCaseCommand(principal, caseId, '推进案件阶段');
     const projection = await this.harness.getCase(caseId, { allowExpiredPendingApproval: true });
@@ -1752,7 +1879,7 @@ export class QualityWorkflowService {
     return { data: await this.afterMutation(caseId) };
   }
 
-  async submitScopeApproval(caseId: string, principal: Principal) {
+  private async submitScopeApprovalImpl(caseId: string, principal: Principal) {
     this.assertManaged(caseId);
     this.assertCaseCommand(principal, caseId, '提交范围审批');
     const projection = await this.harness.getCase(caseId, { allowExpiredPendingApproval: true });
@@ -1804,7 +1931,7 @@ export class QualityWorkflowService {
     return { data: await this.afterMutation(caseId) };
   }
 
-  async continueRun(caseId: string, principal: Principal) {
+  private async continueRunImpl(caseId: string, principal: Principal) {
     this.assertManaged(caseId);
     this.assertCaseCommand(principal, caseId, '继续调查');
     let projection = await this.harness.getCase(caseId, { allowExpiredPendingApproval: true });
@@ -1990,7 +2117,7 @@ export class QualityWorkflowService {
     return plan;
   }
 
-  async requestActionsApproval(caseId: string, principal: Principal) {
+  private async requestActionsApprovalImpl(caseId: string, principal: Principal) {
     this.assertManaged(caseId);
     this.assertCaseCommand(principal, caseId, '发起措施审批');
     const projection = await this.harness.getCase(caseId, { allowExpiredPendingApproval: true });
@@ -2036,7 +2163,7 @@ export class QualityWorkflowService {
     return { data: await this.afterMutation(caseId) };
   }
 
-  async setPaused(caseId: string, principal: Principal, action: 'pause' | 'resume') {
+  private async setPausedImpl(caseId: string, principal: Principal, action: 'pause' | 'resume') {
     this.assertManaged(caseId);
     this.assertCaseCommand(principal, caseId, action === 'pause' ? '暂停调查' : '恢复调查');
     const projection = await this.harness.getCase(caseId, { allowExpiredPendingApproval: true });
@@ -2074,7 +2201,7 @@ export class QualityWorkflowService {
     return null;
   }
 
-  async closeCase(caseId: string, principal: Principal, reason?: string) {
+  private async closeCaseImpl(caseId: string, principal: Principal, reason?: string) {
     this.assertManaged(caseId);
     await this.harness.closeCase(caseId, principal, reason?.trim() || '人工关闭调查');
     const meta = this.getMeta(caseId);
@@ -2090,7 +2217,7 @@ export class QualityWorkflowService {
     return { data: await this.afterMutation(caseId) };
   }
 
-  async addNote(caseId: string, textInput: string, principal: Principal) {
+  private async addNoteImpl(caseId: string, textInput: string, principal: Principal) {
     this.assertManaged(caseId);
     this.assertCaseCommand(principal, caseId, '补充案件信息');
     const text = String(textInput ?? '').trim();
@@ -2107,7 +2234,7 @@ export class QualityWorkflowService {
     return { data: await this.afterMutation(caseId) };
   }
 
-  async addHypothesis(caseId: string, payload: unknown, principal: Principal) {
+  private async addHypothesisImpl(caseId: string, payload: unknown, principal: Principal) {
     this.assertManaged(caseId);
     this.assertCaseCommand(principal, caseId, '新增假设');
     const parsed = parseStatus(addHypothesisSchema, payload, '假设');
@@ -2183,7 +2310,7 @@ export class QualityWorkflowService {
    * - 每一步仍调用现有 Harness 命令（阶段守卫 / RBAC / 数据范围 / 预算 / 审批对象哈希绑定不变），
    *   全部证据与决策照常进入哈希链 Trace 并通过 SSE 广播。
    */
-  async advanceToNextGate(
+  private async advanceToNextGateImpl(
     caseId: string,
     principal: Principal,
     input: { resume?: boolean } = {},
@@ -2515,6 +2642,8 @@ export class QualityWorkflowService {
     const evidenceIds = [...new Set(toolCalls.flatMap((call) => call.evidenceIds))];
     const modelLabel = `${config.providerId}/${config.modelId}`;
     const finalText = result.finalMessage?.trim() ?? '';
+    // Pi 运行本身不持锁（避免长阻塞）；结尾 meta 读-改-写段进 per-case 锁，防与并发命令互相覆盖。
+    return this.withWorkflowCaseLock(caseId, async () => {
     const meta = this.getMeta(caseId);
     insertTimeline(meta, {
       time: clockLabel(this.now()),
@@ -2636,6 +2765,7 @@ export class QualityWorkflowService {
         approvals: state.approvals,
       },
     };
+    });
   }
 
   private assertRunnable(projection: CaseProjection): void {
@@ -2650,7 +2780,7 @@ export class QualityWorkflowService {
     }
   }
 
-  async executeProbe(caseId: string, stepId: string, principal: Principal) {
+  private async executeProbeImpl(caseId: string, stepId: string, principal: Principal) {
     this.assertManaged(caseId);
     this.assertCaseCommand(principal, caseId, '执行验证探针');
     let projection = await this.harness.getCase(caseId, { allowExpiredPendingApproval: true });
@@ -2952,7 +3082,7 @@ export class QualityWorkflowService {
     return { data: await this.afterMutation(caseId) };
   }
 
-  async submitMeasurement(caseId: string, payload: unknown, principal: Principal) {
+  private async submitMeasurementImpl(caseId: string, payload: unknown, principal: Principal) {
     this.assertManaged(caseId);
     this.assertCaseCommand(principal, caseId, '录入现场复测');
     const parsed = parseStatus(measurementSchema, payload, '现场复测');
@@ -3164,6 +3294,7 @@ export class QualityWorkflowService {
     await this.broadcastNewTrace();
     const states: CaseStateResponse[] = [];
     for (const caseId of caseIds) {
+      await this.withWorkflowCaseLock(caseId, async () => {
       const meta = this.getMeta(caseId);
       for (const approval of expired.filter((item) => item.caseId === caseId)) {
         insertTimeline(meta, {
@@ -3179,6 +3310,7 @@ export class QualityWorkflowService {
       const state = await this.refreshManagedCase(caseId);
       this.publish('case', state, undefined, caseId);
       states.push(state);
+      });
     }
     return {
       data: {
@@ -3513,7 +3645,7 @@ export class QualityWorkflowService {
   /* Case creation                                                       */
   /* ------------------------------------------------------------------ */
 
-  async createCase(payload: unknown, principal: Principal, idempotencyKey: string | undefined) {
+  private async createCaseImpl(payload: unknown, principal: Principal, idempotencyKey: string | undefined) {
     if (!idempotencyKey) throw validation('缺少 Idempotency-Key 请求头（创建案件必须幂等）。');
     const parsed = parseStatus(createCaseSchema, payload, '创建案件请求');
     return this.withIdempotency(principal, 'POST /cases', idempotencyKey, parsed, async () => {
