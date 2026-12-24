@@ -1,0 +1,48 @@
+{
+  "name": "qualisleuth",
+  "version": "0.1.0",
+  "private": true,
+  "description": "QualiSleuth 质量异常调查 Agent + Harness 工作台设计原型与 P0 控制面核心",
+  "type": "module",
+  "workspaces": [
+    "web"
+  ],
+  "scripts": {
+    "dev": "npm run dev --workspace web",
+    "dev:all": "concurrently -k -n api,web -c blue,green \"npm:server\" \"npm:dev\"",
+    "server": "tsx src/server/index.ts",
+    "start": "tsx src/server/index.ts",
+    "source-hub": "tsx src/server/source-hub-gateway.ts",
+    "trace-writer": "tsx src/server/trace-writer.ts",
+    "build": "npm run build:core && npm run build --workspace web",
+    "build:core": "tsc -p tsconfig.json --noEmit",
+    "eval:gate": "tsx src/evaluation/gate.ts",
+    "preview": "npm run preview --workspace web",
+    "typecheck": "npm run typecheck:core && npm run typecheck --workspace web",
+    "typecheck:core": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run",
+    "test:core": "vitest run",
+    "ci": "npm run typecheck && npm test && npm run eval:gate && npm run build && npm audit --audit-level=high"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.5",
+    "@types/nodemailer": "^8.0.2",
+    "concurrently": "^10.1.0",
+    "tsx": "^4.23.16",
+    "typescript": "^5.9.3",
+    "vitest": "^5.1.2"
+  },
+  "dependencies": {
+    "@earendil-works/pi-coding-agent": "1.11.0",
+    "@hono/node-server": "^2.1.13",
+    "hono": "^5.0.4",
+    "jose": "^6.3.1",
+    "nodemailer": "^10.6.10",
+    "playwright-core": "^1.66.1",
+    "typebox": "1.3.27",
+    "zod": "^4.6.7"
+  },
+  "overrides": {
+    "semver": "7.8.6"
+  }
+}

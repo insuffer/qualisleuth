@@ -1,0 +1,16 @@
+node_modules/
+web/dist/
+web/node_modules/
+*.tsbuildinfo
+*.local
+.DS_Store
+Thumbs.db
+*.log
+data/
+.env
+.env.production
+deploy/tls/*.pem
+deploy/tls/*.key
+deploy/policy/policy.json
+backups/
+

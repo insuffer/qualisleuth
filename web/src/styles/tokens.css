@@ -1,0 +1,73 @@
+:root {
+  --font-sans: 'Manrope Variable', 'Noto Sans SC Variable', 'PingFang SC', 'Microsoft YaHei UI',
+    'Microsoft YaHei', sans-serif;
+  --font-mono: 'JetBrains Mono', 'SFMono-Regular', Consolas, 'Liberation Mono', monospace;
+
+  --sidebar-w: 248px;
+  --ink-950: #0b172b;
+  --ink-900: #0e1c34;
+  --ink-850: #12213b;
+  --ink-800: #172a47;
+  --ink-700: #22375a;
+
+  --text-strong: #10203a;
+  --text: #2c3e58;
+  --text-secondary: #5c6c83;
+  --text-muted: #8491a6;
+  --text-faint: #a2adbd;
+
+  --canvas: #f3f5f9;
+  --surface: #ffffff;
+  --surface-subtle: #f8fafc;
+  --surface-muted: #f1f4f9;
+  --surface-warm: #fffaf1;
+
+  --line: #e4e9f1;
+  --line-soft: #edf1f6;
+  --line-strong: #d6dde9;
+
+  --primary: #4055e6;
+  --primary-600: #3449d8;
+  --primary-700: #293bc0;
+  --primary-soft: #ebeeff;
+  --primary-soft-2: #dfe4ff;
+  --primary-line: #cbd3ff;
+
+  --green: #13895c;
+  --green-700: #0d7450;
+  --green-soft: #e7f6ef;
+  --green-soft-2: #d8f0e3;
+  --green-line: #bfe6d4;
+
+  --amber: #b37412;
+  --amber-700: #94600f;
+  --amber-bright: #e08a17;
+  --amber-soft: #fff2dd;
+  --amber-soft-2: #ffe9c6;
+  --amber-line: #f4d8a6;
+
+  --red: #c13f46;
+  --red-700: #a93239;
+  --red-soft: #fdecee;
+  --red-soft-2: #fae0e3;
+  --red-line: #f3c5ca;
+
+  --teal: #12858b;
+  --teal-soft: #e4f5f5;
+  --violet: #6554c9;
+  --violet-soft: #eeeaff;
+
+  --radius-xs: 6px;
+  --radius-sm: 8px;
+  --radius-md: 11px;
+  --radius-lg: 14px;
+  --radius-xl: 18px;
+
+  --shadow-xs: 0 1px 2px rgba(15, 29, 53, 0.05);
+  --shadow-card: 0 1px 2px rgba(15, 29, 53, 0.04), 0 4px 14px rgba(15, 29, 53, 0.03);
+  --shadow-float: 0 12px 34px rgba(15, 29, 53, 0.14), 0 2px 8px rgba(15, 29, 53, 0.06);
+  --shadow-pop: 0 16px 40px rgba(10, 23, 46, 0.18);
+
+  --ease-out: cubic-bezier(0.22, 0.8, 0.3, 1);
+  --header-h: 0px;
+}

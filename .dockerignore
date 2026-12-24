@@ -1,0 +1,17 @@
+node_modules
+web/node_modules
+web/dist
+data
+data-*
+.git
+.github
+.env
+.env.*
+!.env.production.example
+*.log
+*.local
+.DS_Store
+Thumbs.db
+coverage
+deploy/tls
+deploy/policy/*.json

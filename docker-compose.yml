@@ -1,0 +1,74 @@
+name: qualisleuth
+
+services:
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: qualisleuth:${QUALISLEUTH_IMAGE_TAG:-local}
+    restart: unless-stopped
+    env_file:
+      - .env.production
+    environment:
+      NODE_ENV: production
+      QUALISLEUTH_DEPLOY_MODE: production
+      QUALISLEUTH_DATA_DIR: /data
+      QUALISLEUTH_POLICY_FILE: /etc/qualisleuth/policy.json
+      QUALISLEUTH_WEB_DIST: /app/web/dist
+    volumes:
+      - qualisleuth-data:/data
+      - ./deploy/policy:/etc/qualisleuth:ro
+    expose:
+      - "8787"
+    networks:
+      - backend
+    security_opt:
+      - no-new-privileges:true
+
+  nginx:
+    image: nginx:1.27-alpine
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
+    ports:
+      - "${QUALISLEUTH_HTTP_PORT:-80}:80"
+      - "${QUALISLEUTH_HTTPS_PORT:-443}:443"
+    volumes:
+      - ./deploy/nginx/qualisleuth.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./deploy/tls:/etc/nginx/tls:ro
+    networks:
+      - backend
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null --no-check-certificate https://127.0.0.1/api/health || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    security_opt:
+      - no-new-privileges:true
+
+  # 运维手工/定时容器：docker compose --profile ops run --rm backup
+  backup:
+    image: qualisleuth:${QUALISLEUTH_IMAGE_TAG:-local}
+    profiles: ["ops"]
+    entrypoint: ["node", "/app/deploy/backup/backup.mjs"]
+    environment:
+      QUALISLEUTH_DATA_DIR: /data
+      QUALISLEUTH_BACKUP_DIR: /backups
+      QUALISLEUTH_BACKUP_KEEP_DAYS: "14"
+    volumes:
+      - qualisleuth-data:/data
+      - qualisleuth-backups:/backups
+    networks:
+      - backend
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  qualisleuth-data:
+  qualisleuth-backups:
+
+networks:
+  backend:
+    driver: bridge
