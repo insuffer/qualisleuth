@@ -281,14 +281,14 @@ export interface CaseStateResponse {
   approvals: WebApproval[];
 }
 
-/** 默认演示数据源健康快照（WMS 降级复现视觉稿中的 dot；不影响当前只读工具链）。 */
+/** 静态演示数据源健康快照（latencyMs 为演示值）：不代表真实源状态，生产接入真实 Source Hub 后须替换为实时探测，禁止把本快照当健康结论。 */
 const DEFAULT_SOURCE_HEALTH: Record<string, SourceHealth> = {
-  MES: { sourceSystem: 'MES', status: 'healthy', latencyMs: 380 },
-  SPC: { sourceSystem: 'SPC', status: 'healthy', latencyMs: 420 },
-  检验记录: { sourceSystem: '检验记录', status: 'healthy', latencyMs: 510 },
-  QMS: { sourceSystem: 'QMS', status: 'healthy', latencyMs: 460 },
-  WMS: { sourceSystem: 'WMS', status: 'degraded', latencyMs: 1900, note: 'WMS 批次台账映射缺 2 条记录（演示）' },
-  知识库: { sourceSystem: '知识库', status: 'healthy', latencyMs: 210 },
+  MES: { sourceSystem: 'MES', status: 'healthy', latencyMs: 380, note: '演示快照（非实时健康检查；真实 Source Hub 健康探测待接入）' },
+  SPC: { sourceSystem: 'SPC', status: 'healthy', latencyMs: 420, note: '演示快照（非实时健康检查；真实 Source Hub 健康探测待接入）' },
+  检验记录: { sourceSystem: '检验记录', status: 'healthy', latencyMs: 510, note: '演示快照（非实时健康检查；真实 Source Hub 健康探测待接入）' },
+  QMS: { sourceSystem: 'QMS', status: 'healthy', latencyMs: 460, note: '演示快照（非实时健康检查；真实 Source Hub 健康探测待接入）' },
+  WMS: { sourceSystem: 'WMS', status: 'degraded', latencyMs: 1900, note: 'WMS 批次台账映射缺 2 条记录（演示快照，非实时检查）' },
+  知识库: { sourceSystem: '知识库', status: 'healthy', latencyMs: 210, note: '演示快照（非实时健康检查；真实 Source Hub 健康探测待接入）' },
 };
 
 const createCaseSchema = z.object({
@@ -479,7 +479,17 @@ export class QualityWorkflowService {
 
   private caseVisibleTo(principal: Principal, caseId: string): boolean {
     const target = this.caseVisibility.get(caseId);
-    return target ? principalCoversCase(principal, target) : true;
+    if (target) return principalCoversCase(principal, target);
+    // 多实例下其他实例新建的案件不在本进程缓存：回查 DB 并回填；仍未知时 fail-closed（仅 allowAll 放行）。
+    const row = this.db.getCaseRow(caseId);
+    if (!row) return principal.dataScope.allowAll === true;
+    try {
+      const view = JSON.parse(row.view_json) as InvestigationCase;
+      this.rememberCaseVisibility(view);
+      return principalCoversCase(principal, view);
+    } catch {
+      return principal.dataScope.allowAll === true;
+    }
   }
 
   /** 读路径数据范围校验：不可见案件返回 403（命令层同样由 Harness 校验数据范围）。 */
@@ -495,6 +505,21 @@ export class QualityWorkflowService {
       );
     }
     return view;
+  }
+
+  /** 写命令统一鉴权：数据范围可见 + 角色为 qe / quality_supervisor / quality_lead（auditor 等只读角色拒绝）。 */
+  private assertCaseCommand(principal: Principal, caseId: string, action: string): void {
+    this.assertCaseVisible(principal, caseId);
+    const allowed = principal.roles.some(
+      (role) => role === 'qe' || role === 'quality_supervisor' || role === 'quality_lead',
+    );
+    if (!allowed) {
+      throw new ApiError(
+        403,
+        'FORBIDDEN',
+        `账号角色 [${principal.roles.join(', ')}] 无权${action}（需要 qe / quality_supervisor / quality_lead 之一；auditor 等只读角色不能执行写命令）。`,
+      );
+    }
   }
 
   private buildRuntime(): void {
@@ -1581,6 +1606,7 @@ export class QualityWorkflowService {
     const row = this.db.getApprovalRow(approvalId);
     if (!row) throw notFound(`审批 ${approvalId} 不存在。`);
     this.assertManaged(row.case_id);
+    this.assertCaseCommand(principal, row.case_id, '重新提交审批');
     const caseId = row.case_id;
     const projection = await this.harness.getCase(caseId, { allowExpiredPendingApproval: true });
     const previous = projection.approvals[approvalId];
@@ -1630,6 +1656,7 @@ export class QualityWorkflowService {
 
   async updateScopeDraft(caseId: string, payload: unknown, principal: Principal) {
     this.assertManaged(caseId);
+    this.assertCaseCommand(principal, caseId, '修改调查范围');
     const parsed = parseStatus(scopeInfoSchema, payload, '调查范围草稿');
     if (parsed.confirmed) {
       throw validation('范围草稿不能直接设置 confirmed=true；范围确认必须经 scope 审批产生。');
@@ -1658,6 +1685,7 @@ export class QualityWorkflowService {
 
   async advanceCase(caseId: string, toInput: string | undefined, principal: Principal) {
     this.assertManaged(caseId);
+    this.assertCaseCommand(principal, caseId, '推进案件阶段');
     const projection = await this.harness.getCase(caseId, { allowExpiredPendingApproval: true });
     if (!principalCoversCase(principal, projection)) {
       throw new ApiError(403, 'FORBIDDEN', `账号数据范围无权推进案件 ${caseId}。`);
@@ -1712,6 +1740,7 @@ export class QualityWorkflowService {
 
   async submitScopeApproval(caseId: string, principal: Principal) {
     this.assertManaged(caseId);
+    this.assertCaseCommand(principal, caseId, '提交范围审批');
     const projection = await this.harness.getCase(caseId, { allowExpiredPendingApproval: true });
     if (!principalCoversCase(principal, projection)) {
       throw new ApiError(403, 'FORBIDDEN', `账号数据范围无权发起案件 ${caseId} 的范围审批。`);
@@ -1763,6 +1792,7 @@ export class QualityWorkflowService {
 
   async continueRun(caseId: string, principal: Principal) {
     this.assertManaged(caseId);
+    this.assertCaseCommand(principal, caseId, '继续调查');
     let projection = await this.harness.getCase(caseId, { allowExpiredPendingApproval: true });
     if (projection.stage === 'hypothesis_generation') {
       if (projection.paused) throw conflict('GATE_BLOCKED', '调查已暂停，请先恢复运行。');
@@ -1946,8 +1976,9 @@ export class QualityWorkflowService {
     return plan;
   }
 
-  async requestActionsApproval(caseId: string, _principal?: Principal) {
+  async requestActionsApproval(caseId: string, principal: Principal) {
     this.assertManaged(caseId);
+    this.assertCaseCommand(principal, caseId, '发起措施审批');
     const projection = await this.harness.getCase(caseId, { allowExpiredPendingApproval: true });
     if (projection.stage !== 'actions') {
       throw conflict('GATE_BLOCKED', `当前阶段 ${projection.stage} 不能发起措施审批（仅 S6 措施与验证）。`);
@@ -1993,6 +2024,7 @@ export class QualityWorkflowService {
 
   async setPaused(caseId: string, principal: Principal, action: 'pause' | 'resume') {
     this.assertManaged(caseId);
+    this.assertCaseCommand(principal, caseId, action === 'pause' ? '暂停调查' : '恢复调查');
     const projection = await this.harness.getCase(caseId, { allowExpiredPendingApproval: true });
     if (action === 'pause') {
       if (!projection.paused) await this.harness.pauseRun(caseId, principal);
@@ -2046,6 +2078,7 @@ export class QualityWorkflowService {
 
   async addNote(caseId: string, textInput: string, principal: Principal) {
     this.assertManaged(caseId);
+    this.assertCaseCommand(principal, caseId, '补充案件信息');
     const text = String(textInput ?? '').trim();
     await this.harness.addNote(caseId, text, actorFromPrincipal(principal));
     const meta = this.getMeta(caseId);
@@ -2062,6 +2095,7 @@ export class QualityWorkflowService {
 
   async addHypothesis(caseId: string, payload: unknown, principal: Principal) {
     this.assertManaged(caseId);
+    this.assertCaseCommand(principal, caseId, '新增假设');
     const parsed = parseStatus(addHypothesisSchema, payload, '假设');
     const probeDescription = parsed.probeDescription?.trim();
     const projection = await this.harness.addHypothesis(
@@ -2141,7 +2175,7 @@ export class QualityWorkflowService {
     input: { resume?: boolean } = {},
   ) {
     this.assertManaged(caseId);
-    this.assertCaseVisible(principal, caseId);
+    this.assertCaseCommand(principal, caseId, '自动推进调查');
     const performed: AutoAdvancePerformed[] = [];
     let stopReason: AutoAdvanceStopReason = 'no_action';
     let message = '当前没有可自动执行的步骤。';
@@ -2337,7 +2371,7 @@ export class QualityWorkflowService {
       );
     }
     this.assertManaged(caseId);
-    this.assertCaseVisible(principal, caseId);
+    this.assertCaseCommand(principal, caseId, '启动 Pi 调查');
     const parsedInput = parseStatus(piInvestigationInputSchema, input, 'Pi 调查请求');
     const task = parsedInput.task ?? DEFAULT_PI_INVESTIGATION_TASK;
     const projection = await this.harness.getCase(caseId, { allowExpiredPendingApproval: true });
@@ -2514,6 +2548,7 @@ export class QualityWorkflowService {
 
   async executeProbe(caseId: string, stepId: string, principal: Principal) {
     this.assertManaged(caseId);
+    this.assertCaseCommand(principal, caseId, '执行验证探针');
     let projection = await this.harness.getCase(caseId, { allowExpiredPendingApproval: true });
     const meta = this.getMeta(caseId);
     const step = meta.nextSteps.find((item) => item.id === stepId);
@@ -2550,8 +2585,20 @@ export class QualityWorkflowService {
       if (!evidenceId) throw new ApiError(502, 'SOURCE_UNAVAILABLE', '工具未产生可用证据。');
       projection = result.projection;
       const redacted = (result.outcome.redactedOutput ?? {}) as { meanUm?: unknown; cpk?: unknown };
-      const meanUm = typeof redacted.meanUm === 'number' ? redacted.meanUm : 118;
-      const cpk = typeof redacted.cpk === 'number' ? redacted.cpk : 1.42;
+      if (
+        typeof redacted.meanUm !== 'number' ||
+        !Number.isFinite(redacted.meanUm) ||
+        typeof redacted.cpk !== 'number' ||
+        !Number.isFinite(redacted.cpk)
+      ) {
+        throw new ApiError(
+          502,
+          'SOURCE_UNAVAILABLE',
+          'SPI 工具结果缺少 meanUm / cpk 数值字段，不能登记过程证据（禁止用演示默认值冒充测量值）。',
+        );
+      }
+      const meanUm = redacted.meanUm;
+      const cpk = redacted.cpk;
       const cpkMin = this.policy.probePolicy.spiCpkMin ?? 1.33;
       const inControl = cpk >= cpkMin;
       const targetId = probe.targetHypothesisId ?? step.hypothesisId;
@@ -2729,6 +2776,7 @@ export class QualityWorkflowService {
 
   async submitMeasurement(caseId: string, payload: unknown, principal: Principal) {
     this.assertManaged(caseId);
+    this.assertCaseCommand(principal, caseId, '录入现场复测');
     const parsed = parseStatus(measurementSchema, payload, '现场复测');
     let projection = await this.harness.getCase(caseId, { allowExpiredPendingApproval: true });
     const meta = this.getMeta(caseId);

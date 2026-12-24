@@ -23,8 +23,8 @@
 
 ```text
 npm run ci
-Test Files  19 passed (19)
-Tests       178 passed (178)
+Test Files  20 passed (20)
+Tests       187 passed (187)
 eval:gate   ok:true
             synthetic: 23/23 passed (replacement_evidence)
             trace: 108 events / 3 cases / recovered 3 / failed 0 / hashChainValid true
@@ -33,3 +33,11 @@ built, found 0 vulnerabilities
 ```
 
 > 证据等级：本页均为本地真实执行 / 自动化测试证据；合成替代评测 / 本地种子 Trace 不证明真实产线准确率、真实用户效果或生产部署验收。
+
+## 4. 2026-12-24 独立审查修复轮
+
+- 修复 as-pushed 仓库缺 `web/src/data/seed.ts`（`.gitignore` 未锚定 `data/` 误忽略源码；已从会话导出恢复原件，`data/`、`backups/` 锚定为根目录）。
+- 工作流写命令统一鉴权（dataScope + qe/quality_supervisor/quality_lead 角色门）：笔记、假设、现场复测、探针、推进、继续调查、措施/范围审批发起与重提、Pi 调查、暂停/恢复；auditor 等只读角色与范围外账号写命令 403。维护端点（expire-due / sla/run / notifications/dispatch / maintenance/cleanup）同样角色门。
+- `dataScopeSchema` 拒绝空范围（fail-closed）；`caseVisibleTo` 缓存缺失回查 DB、未知案件仅 allowAll 放行；生产 SSO 强制 issuer + audience；Cookie 畸形编码不抛 500。
+- 数据源健康快照与数据源页标注「演示快照（非实时健康检查）」；SPI 探针结果缺 meanUm/cpk 时报错，不再用演示默认值登记证据。
+- 新增 `tests/security-review.test.ts` 9 用例；全量 20 文件 / 187 用例通过，eval gate 23/23。`npm audit` 本轮执行环境 registry 策略 403 未复核，不宣称 0 vulnerabilities 为本轮实测。

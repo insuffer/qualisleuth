@@ -468,7 +468,14 @@ export function parseCookieHeader(header: string | null | undefined): Record<str
     if (index < 0) continue;
     const key = part.slice(0, index).trim();
     const value = part.slice(index + 1).trim();
-    if (key) output[key] = decodeURIComponent(value);
+    if (key) {
+      try {
+        output[key] = decodeURIComponent(value);
+      } catch {
+        // 畸形 % 编码回退原值，不能让 Cookie 解析抛 500。
+        output[key] = value;
+      }
+    }
   }
   return output;
 }

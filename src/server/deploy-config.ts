@@ -78,6 +78,16 @@ export function resolveDeployConfig(
       '生产模式仅允许非对称 SSO（QUALISLEUTH_SSO_JWKS_URL 或 QUALISLEUTH_SSO_PUBLIC_KEY，RS256 / ES256）；HS256 共享密钥（QUALISLEUTH_SSO_SECRET）仅用于本地测试。',
     );
   }
+  if (!auth.sso?.issuer) {
+    throw new Error(
+      '生产模式必须配置 QUALISLEUTH_SSO_ISSUER（校验 id_token / Bearer Token 的 iss，禁止接受同 IdP 为其他应用签发的 token）。',
+    );
+  }
+  if (!auth.sso?.audience) {
+    throw new Error(
+      '生产模式必须配置 QUALISLEUTH_SSO_AUDIENCE（校验 aud；OIDC 时 resolveAuthConfig 已用 clientId 回退，此处仍缺失说明未配置）。',
+    );
+  }
   if (auth.sso?.oidc) {
     const stateSecret = auth.sso.oidcStateSecret;
     if (!stateSecret || Buffer.byteLength(stateSecret, 'utf8') < 32) {

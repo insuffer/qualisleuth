@@ -178,6 +178,20 @@ export function createApp(service: QualityWorkflowService, options: CreateAppOpt
     return DEMO_USERS[DEMO_DEFAULT_USER_ID]!;
   };
 
+  /** 维护类操作（过期扫描 / SLA / 通知投递 / 清理）只允许质量角色触发，只读角色（auditor 等）拒绝。 */
+  const requireMaintenanceRole = (principal: Principal): void => {
+    const allowed = principal.roles.some(
+      (role) => role === 'qe' || role === 'quality_supervisor' || role === 'quality_lead',
+    );
+    if (!allowed) {
+      throw new ApiError(
+        403,
+        'FORBIDDEN',
+        `账号角色 [${principal.roles.join(', ')}] 无权执行维护操作（需要 qe / quality_supervisor / quality_lead 之一；只读角色不能触发）。`,
+      );
+    }
+  };
+
   app.use('/api/*', async (c, next) => {
     c.header('X-Content-Type-Options', 'nosniff');
     c.header('X-Frame-Options', 'DENY');
@@ -573,7 +587,7 @@ export function createApp(service: QualityWorkflowService, options: CreateAppOpt
   });
 
   app.post('/api/quality/expire-due', async (c) => {
-    await resolveUser(c);
+    requireMaintenanceRole(await resolveUser(c));
     const result = await service.expireDue();
     return c.json(result);
   });
@@ -590,19 +604,19 @@ export function createApp(service: QualityWorkflowService, options: CreateAppOpt
   });
 
   app.post('/api/quality/sla/run', async (c) => {
-    await resolveUser(c);
+    requireMaintenanceRole(await resolveUser(c));
     const result = await service.processSla();
     return c.json(result);
   });
 
   app.post('/api/quality/notifications/dispatch', async (c) => {
-    await resolveUser(c);
+    requireMaintenanceRole(await resolveUser(c));
     const result = await service.deliverNotifications();
     return c.json(result);
   });
 
   app.post('/api/quality/maintenance/cleanup', async (c) => {
-    await resolveUser(c);
+    requireMaintenanceRole(await resolveUser(c));
     const result = await service.cleanupExpired();
     return c.json(result);
   });

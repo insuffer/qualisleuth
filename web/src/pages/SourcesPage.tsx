@@ -161,10 +161,10 @@ export function SourcesPage() {
             <button
               type="button"
               className="btn btn-ghost"
-              onClick={() => pushToast('健康检查完成：5 个数据源正常，1 个降级（WMS 批次台账口径冲突）。', 'success')}
+              onClick={() => pushToast('当前为演示快照，未执行实时健康检查；真实 Source Hub 健康探测待接入。', 'info')}
             >
               <RefreshCw size={14} />
-              重新检查健康状态
+              健康状态（演示快照）
             </button>
           }
         />
@@ -182,7 +182,7 @@ export function SourcesPage() {
             <Lock size={12} />
             写工具全部关闭（MVP 只读）
           </span>
-          <span className="source-summary-note">数据源适配沿用现有 Source Hub；Harness 不重复造连接器。</span>
+          <span className="source-summary-note">以下为演示快照（延迟 / 同步时间为示例值，非实时检查结果）；真实健康探测待 Source Hub 接入。</span>
         </div>
 
         <div className="sources-grid">

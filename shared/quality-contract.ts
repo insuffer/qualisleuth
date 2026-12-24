@@ -147,13 +147,24 @@ export const ROLE_LABELS: Record<RoleCode, string> = {
   auditor: '只读审计员',
 };
 
-/** 用户/租户数据范围。数组字段代表允许的集合；未提供代表不限制；allowAll 代表全局。 */
-export const dataScopeSchema = z.object({
-  allowAll: z.boolean().optional(),
-  factories: z.array(z.string().min(1)).optional(),
-  lines: z.array(z.string().min(1)).optional(),
-  products: z.array(z.string().min(1)).optional(),
-});
+/** 用户/租户数据范围。数组字段代表允许的集合；未提供字段代表该维度不限制，但整体不得为空——
+ * 空 dataScope 在 covers 判定中等价全局放行，必须显式 allowAll: true 或至少给出一个非空范围（fail-closed）。 */
+export const dataScopeSchema = z
+  .object({
+    allowAll: z.boolean().optional(),
+    factories: z.array(z.string().min(1)).optional(),
+    lines: z.array(z.string().min(1)).optional(),
+    products: z.array(z.string().min(1)).optional(),
+  })
+  .refine(
+    (data) =>
+      data.allowAll === true ||
+      [data.factories, data.lines, data.products].some((arr) => Array.isArray(arr) && arr.length > 0),
+    {
+      error:
+        'dataScope 不能为空：空 dataScope 等价全局放行，必须显式设置 allowAll: true，或至少给出 factories / lines / products 之一非空范围。',
+    },
+  );
 export type DataScope = z.infer<typeof dataScopeSchema>;
 /** @deprecated 使用 DataScope；保留别名便于工具层渐进迁移。 */
 export type UserDataScope = DataScope;

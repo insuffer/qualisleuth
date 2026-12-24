@@ -6,11 +6,11 @@ web/node_modules/
 .DS_Store
 Thumbs.db
 *.log
-data/
+/data/
 .env
 .env.production
 deploy/tls/*.pem
 deploy/tls/*.key
 deploy/policy/policy.json
-backups/
+/backups/
 

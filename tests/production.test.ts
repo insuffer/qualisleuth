@@ -47,6 +47,8 @@ async function call(
 const JWKS_ENV = {
   QUALISLEUTH_AUTH_MODE: 'sso',
   QUALISLEUTH_SSO_JWKS_URL: 'https://idp.example.test/.well-known/jwks.json',
+  QUALISLEUTH_SSO_ISSUER: 'https://idp.example.test',
+  QUALISLEUTH_SSO_AUDIENCE: 'qualisleuth-api',
 };
 
 describe('生产部署守卫（deploy-config）', () => {
@@ -138,6 +140,7 @@ describe('生产部署守卫（deploy-config）', () => {
       NODE_ENV: 'production',
       QUALISLEUTH_AUTH_MODE: 'sso',
       QUALISLEUTH_SSO_JWKS_URL: 'https://idp.example.test/.well-known/jwks.json',
+      QUALISLEUTH_SSO_ISSUER: 'https://idp.example.test',
       QUALISLEUTH_SSO_AUTHORIZE_URL: 'https://idp.example.test/authorize',
       QUALISLEUTH_SSO_TOKEN_URL: 'https://idp.example.test/token',
       QUALISLEUTH_SSO_CLIENT_ID: 'qualisleuth-web',
