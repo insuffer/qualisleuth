@@ -243,6 +243,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
     };
 
     const appendTrace = (event: TraceEvent) => {
+      // 推进重连游标：手动重开 SSE 时 afterSeq 不再偏旧（服务端回放 + 前端按 id 去重双保险）。
+      if (event.seq > streamAfterRef.current) {
+        streamAfterRef.current = event.seq;
+      }
       setBoot((prev) => {
         if (!prev) return prev;
         if (prev.data.trace.some((item) => item.id === event.id)) return prev;

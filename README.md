@@ -9,7 +9,7 @@ QualiSleuth 是一个面向制造现场质量工程师（QE）与质量负责人
 
 1. **项目设计文档**：产品设计、架构映射、UI 规范、数据契约/API、迭代与验收计划（`docs/`）。
 2. **可交互前端 + Host API 服务（P0-8 已接线 + 后续完善第二轮、AB 批次与 C 批次）**：React + TypeScript 工作台（`web/`）已切换为**服务端权威投影**——Hono REST + SSE + `node:sqlite` 投影 + JSONL 哈希链 Trace（`src/server/`）。主案件走通 **S2 范围审批 → S3/S4 假设检验 → S5 根因四眼确认 → S6 措施审批（试点 V3 单签）→ S7 8D 签核结案** 的真实 Harness 流程，以及退回 / 重提、超时 fail-closed、拒绝、未定位、跨数据范围拒绝、只读历史案件、新建案件（S0→S4 范围草稿编辑 / 提交审批 / 通用探针模板）、实时 Trace 回放。后续第二轮与 AB 批次补齐：Evidence `dedupeKey` 去重、SLA 到期前 T-30m/T-5m 提醒 + Webhook Outbox 投递（重试退避 / 状态审计）+ 过期幂等键 / 通知清理、报告版本表与 md/html/json/**pdf** 导出（服务端 Chromium 渲染，草稿水印 / 已签核）、生产 SSO（**RS256 / ES256 + JWKS / 静态公钥**，保留 HS256 兼容）、**读路径（列表 / bootstrap / 详情 / 审批 / 通知 / Trace / 导出）与 SSE / 重放的 DataScope 过滤**、单机多进程文件锁 + 同步、HttpSourceHub、Pi Runtime Bridge（锁定 `@earendil-works/pi-coding-agent@1.11.0`）、CI 门禁（typecheck + test + build + audit）。**C 批次继续补齐生产接入就绪项**：**C1** Pi Runtime 真实模型接入（`POST /cases/:id/pi/investigate`：真实 Pi SDK 会话 + 模型工具调用 → Host ToolProxy → Evidence / Trace，本地 OpenAI 兼容 Mock 模型端到端验证）；**C2** QualiRoot SSO **OIDC 授权码登录** + HttpOnly 会话 Cookie（`/api/auth/sso/login` / `callback`，本地 Mock IdP 验证）；**C3** 独立 **Source Hub 参考网关**（`npm run source-hub`，Bearer / 契约校验 / `X-Request-Id`）；**C4** **SMTP 邮件 + 企微 / 钉钉 / 飞书群机器人**通知通道（加签、错误分类、Outbox 重试）；**C5** **多主机 Trace 单写者 + 分布式案件租约锁**（`npm run trace-writer`、`RemoteTraceStorage`、`RemoteLeaseLocker`）。**2026-12-23 审批简化与页面整理**：试点策略升级为 `POL-SMT-PILOT-V3`，`actionCountersignEnabled: false` 关闭 actions 按措施类别追加的会签组（每类审批 1 名合资格审批人通过即可；多签引擎与 `approval_signed` 保留，可显式开启）；「调查案件」与「人工审批」页去重复统计卡、单签不再显示「会签 x/y」、当前身份可审批项排前并突出倒计时与主操作；详见 `docs/09-followup-acceptance.md` §2.S。**同日调查要点透明化**：工作台顶部新增「调查原因 / 根因 · Agent 处置办法 · 当前由谁审批」要点条与审批身份路径，人工审批卡片展示原因 + 措施清单 + 需要审批身份（含可审批人 / 当前身份提示），调查案件列表每行显示「原因 / 处置 / 审批」三行要点；`InvestigationCase.actionPlan` 进入 Web 视图，共享计算集中在 `web/src/lib/case-insight.ts`；详见 `docs/09-followup-acceptance.md` §2.T。
-3. **P0 控制面核心（评审后 v2）**：按目标架构落地的 Host 侧 TypeScript 模块（`shared/`、`src/quality/`、`src/server/`、`container/`、`tests/`），包含共享契约（`SCHEMA_VERSION=2`）、S0–S7 状态机、哈希链 JSONL Trace Store、fold / 恢复校验与授权不变量、只读 Tool Proxy 与内置只读工具、InvestigationHarness 控制环（Principal / RBAC / 四眼 / 多签 / 审批对象哈希绑定 / 工作时段 TTL / 新鲜度策略 / 探针策略）；由 **20 个测试文件、187 个 Vitest 用例**验证。
+3. **P0 控制面核心（评审后 v2）**：按目标架构落地的 Host 侧 TypeScript 模块（`shared/`、`src/quality/`、`src/server/`、`container/`、`tests/`），包含共享契约（`SCHEMA_VERSION=2`）、S0–S7 状态机、哈希链 JSONL Trace Store、fold / 恢复校验与授权不变量、只读 Tool Proxy 与内置只读工具、InvestigationHarness 控制环（Principal / RBAC / 四眼 / 多签 / 审批对象哈希绑定 / 工作时段 TTL / 新鲜度策略 / 探针策略）；由 **21 个测试文件、196 个 Vitest 用例**验证。
 
 ![主案件调查工作台](docs/assets/workbench.png)
 
@@ -37,7 +37,7 @@ npm run build        # 核心类型检查 + Web 生产构建（输出到 web/dis
 npm run preview      # 预览生产构建（http://127.0.0.1:4173，/api 代理到 127.0.0.1:8787）
 npm run typecheck    # 核心 + Web TypeScript 类型检查
 npm run typecheck:core  # 仅 P0 核心与服务端（shared / src / container / tests）
-npm test             # 运行核心 + API 测试（Vitest，20 个文件 / 187 个用例）
+npm test             # 运行核心 + API 测试（Vitest，21 个文件 / 196 个用例）
 npm run ci           # CI 门禁：typecheck + test + build + npm audit --audit-level=high
 npm run source-hub   # C3：参考 Source Hub 网关（默认 127.0.0.1:9911；SOURCE_HUB_GATEWAY_TOKEN）
 npm run trace-writer # C5：多主机 Trace 单写者 + 租约服务（默认 127.0.0.1:8790；TRACE_WRITER_TOKEN）
@@ -132,7 +132,7 @@ NODE_ENV=production QUALISLEUTH_DEPLOY_MODE=production npm start
 
 ## P0 控制面核心（评审后 v2，已落地，独立于 Web 原型）
 
-按 `docs/06-p0-core-implementation.md` 完成 P0-1 至 P0-6 的 Host 侧核心骨架，并落地 `docs/07-p0-review.md` 中确认的 10 项决策；由 **20 个测试文件、187 个 Vitest 用例**覆盖：
+按 `docs/06-p0-core-implementation.md` 完成 P0-1 至 P0-6 的 Host 侧核心骨架，并落地 `docs/07-p0-review.md` 中确认的 10 项决策；由 **21 个测试文件、196 个 Vitest 用例**覆盖：
 
 | 模块 | 文件 | 已实现 |
 | --- | --- | --- |
@@ -148,7 +148,7 @@ NODE_ENV=production QUALISLEUTH_DEPLOY_MODE=production npm start
 
 ```bash
 npm run typecheck:core   # 核心类型检查通过
-npm test                 # 20 个测试文件，187 个用例全部通过
+npm test                 # 21 个测试文件，196 个用例全部通过
 ```
 
 ## P0-8 接线（Host API + SSE + SQLite + Web，已落地）
@@ -162,7 +162,7 @@ npm test                 # 20 个测试文件，187 个用例全部通过
 
 ```bash
 npm run typecheck        # 核心 + Web 类型检查通过
-npm test                 # 20 个测试文件，187 个用例全部通过
+npm test                 # 21 个测试文件，196 个用例全部通过
 npm run build            # 核心类型检查 + Web 生产构建通过
 npm run ci               # typecheck + test + build + audit（GitHub Actions 同款门禁）
 npm run dev:all          # 启动 Host API（8787）+ Web（5173）
@@ -178,7 +178,7 @@ npm run dev:all          # 启动 Host API（8787）+ Web（5173）
 - **P0-2（降级替代，非真实企业接入）**：`DemoSourceHub` 明确为合成夹具 Source Hub，按已登记产线 / 症状返回夹具，未覆盖返回 error / partial 且不套用 SMT 数据；非 SMT 案件使用 `mes.query_lots` 批次追溯 + 参考案例通用探针。真实企业 Source Hub / MES / SPC / QMS / 知识库联调列入升级路径（见 `docs/10-resource-constrained-acceptance.md`）。
 - **P0-5（降级替代评测）**：新增 23 条合成替代评测集（单人标注 + AI 模型复核）与实时执行器 / API / 动态评测页；移除静态 96% 示例。只证明确定性规则在合成夹具上的行为，不宣称真实准确率或上线阈值；真实专家双盲标注列入升级路径。
 - **P0-6（本地可验证部分完成）**：备份脚本本机实测通过（`integrity: ok`、24 案件、96 Trace 行）并验证恢复副本读取；Docker build / Compose / TLS / WAF / 监控 / 目标环境恢复演练仍属升级路径（本机无 Docker）。
-- 证据等级、结论边界与升级路径见 `docs/10-resource-constrained-acceptance.md`；自动化基线更新为 **20 个测试文件 / 187 个用例**。
+- 证据等级、结论边界与升级路径见 `docs/10-resource-constrained-acceptance.md`；自动化基线更新为 **21 个测试文件 / 196 个用例**。
 
 ## 后续完善（第二轮 + AB 批次 + C 批次，已落地）
 
@@ -204,7 +204,7 @@ npm run dev:all          # 启动 Host API（8787）+ Web（5173）
 | 单机多进程安全 | `src/quality/concurrency.ts`、`trace/trace-store.ts`、`harness/investigation-harness.ts`、`server/workflow-service.ts` | 文件锁串行化 JSONL 追加 / 读取与同案命令（Windows delete-pending 时 `open('wx')` 的瞬时 EPERM 按竞争重试）；`TraceStore` 读前校验磁盘完整哈希链（截断 fail closed）；每 2s `refreshExternal()` 广播其他进程事件并经 SSE 推送 |
 | HttpSourceHub（P0-7 接入位） | `src/server/source-hub-http.ts` | `POST {baseUrl}/tools/{toolId}/execute`，Bearer Token 仅存 Host 环境变量，响应契约校验，超时 / 网络 / 429 / 5xx 可重试、404 / 非 JSON / 契约不符不重试；`SOURCE_HUB_MODE=http` 启用 |
 | Pi Runtime Bridge（P0-5） | `container/agent-runner/src/quality/pi-runtime-bridge.ts` | 锁定 `@earendil-works/pi-coding-agent@1.11.0`：`createAgentSession` + `defineTool`（只注册 Guide 允许工具，工具 execute 只回传 Host `onToolRequest`）+ `SessionManager.inMemory`；事件映射（文本增量 / 用量 / 最终消息）/ `abort` / 不可信材料边界；`sessionFactory` 注入用于无凭据契约测试（6 例） |
-| 验收 | `docs/09-followup-acceptance.md`、`tests/{server-api,harness,notifications,sso,pi-e2e,sso-oidc,source-hub-gateway,notification-channels,multi-host-writer,source-hub-http,multi-process,pi-runtime-bridge}.test.ts` | 手工 / 联调验收（新建案件 / 通用探针 / 数据范围 / 通知投递 / 清理 / PDF / RS256-JWKS / OIDC / SMTP / IM / 参考 Source Hub 网关 / Pi 模型接入 / 多主机写入 / 多进程 / Pi Bridge）+ 自动测试 20 文件 / 187 用例 |
+| 验收 | `docs/09-followup-acceptance.md`、`tests/{server-api,harness,notifications,sso,pi-e2e,sso-oidc,source-hub-gateway,notification-channels,multi-host-writer,source-hub-http,multi-process,pi-runtime-bridge}.test.ts` | 手工 / 联调验收（新建案件 / 通用探针 / 数据范围 / 通知投递 / 清理 / PDF / RS256-JWKS / OIDC / SMTP / IM / 参考 Source Hub 网关 / Pi 模型接入 / 多主机写入 / 多进程 / Pi Bridge）+ 自动测试 21 文件 / 196 用例 |
 
 ## 页面预览
 
@@ -250,7 +250,7 @@ npm run dev:all          # 启动 Host API（8787）+ Web（5173）
 │  └─ agent-runner/src/quality/
 │     ├─ runtime-bridge.ts                 # Pi Runtime Bridge 稳定接口（Runner 侧）
 │     └─ pi-runtime-bridge.ts              # 真实适配（锁定 @earendil-works/pi-coding-agent@1.11.0）
-├─ tests/                                  # Vitest（20 个文件 / 187 用例）：状态机 / 证据假设 / Trace / Tool Proxy / 只读工具 / 策略探针 / Harness / Server API / 生产守卫 · 空库 · 静态托管 / 通知投递 / SSO-JWKS / HttpSourceHub / 多进程 / Pi Bridge / Pi E2E / OIDC / Source Hub 网关 / SMTP·IM / 多主机 Writer
+├─ tests/                                  # Vitest（21 个文件 / 196 用例）：状态机 / 证据假设 / Trace / Tool Proxy / 只读工具 / 策略探针 / Harness / Server API / 生产守卫 · 空库 · 静态托管 / 通知投递 / SSO-JWKS / HttpSourceHub / 多进程 / Pi Bridge / Pi E2E / OIDC / Source Hub 网关 / SMTP·IM / 多主机 Writer
 ├─ web/dist/                                 # 构建产物（生产由 Host API 同源托管；SPA 回退 index.html）
 ├─ web/src/api.ts                            # API 客户端：Bootstrap 部署字段 / Pi 调查 / 报告视图 / 审批与范围草稿
 ├─ web/src/lib/case-insight.ts               # 案件要点：原因 / 根因、Agent 处置办法、审批身份与可审批人
@@ -295,8 +295,8 @@ npm run dev:all          # 启动 Host API（8787）+ Web（5173）
 
 ## 下一步
 
-AB 批次、C 批次、2026-12-23 审批简化 / 调查要点透明化与生产上线加固均已完成（A1–A4、B5–B7、C1 Pi 真实模型接入、C2 OIDC 登录、C3 参考 Source Hub 网关、C4 SMTP / IM 通道、C5 多主机 Trace 单写者、生产守卫 / 空库 / 静态托管 / 自动假设 / 动态报告 / 部署产物；20 个测试文件 / 187 用例通过；验收 / 联调步骤见 `docs/09-followup-acceptance.md` §2.M–§2.U）。后续建议顺序：
+AB 批次、C 批次、2026-12-23 审批简化 / 调查要点透明化与生产上线加固均已完成（A1–A4、B5–B7、C1 Pi 真实模型接入、C2 OIDC 登录、C3 参考 Source Hub 网关、C4 SMTP / IM 通道、C5 多主机 Trace 单写者、生产守卫 / 空库 / 静态托管 / 自动假设 / 动态报告 / 部署产物；21 个测试文件 / 196 用例通过；验收 / 联调步骤见 `docs/09-followup-acceptance.md` §2.M–§2.U）。后续建议顺序：
 
 1. **真实外部环境联调**：提供有效模型凭据跑真实厂商在线调用并评测成本 / 延迟 / 稳定性；用真实 QualiRoot IdP 注册 OIDC 客户端并联调；将参考 Source Hub 网关上游替换为企业 MES / SPC / 知识库 Adapter；接入企业 SMTP / IM 机器人与真实联系人目录；
 2. **多主机生产化**：新 Host 的 SQLite 投影从 Trace 重建 / 迁移 Postgres、共享事件总线（Redis Streams / NATS）替代 `refreshExternal` 轮询、Writer 高可用与 fsync、共享会话存储；
-3. **P1**：由 Pi 自主驱动 S4 探针状态机与更多 6M1E 探针、Trace 级评测集与 Gold / Bad / Ambiguous CI Gate、线上观测埋点（见 `docs/05-roadmap-and-acceptance.md`）。
+3. **P1 剩余**：Pi 结构化探针建议经 Host 校验写回 S4 `nextSteps`、双标签并发审批与 SSE 断网重连已完成服务端集成验证（scripted fake Pi、非浏览器 E2E，见 `docs/11-p1-progress.md`）；后续为真实模型在线评测、真浏览器 Playwright E2E、更多 6M1E 探针类型（X-Ray / 切片 / 设备日志）与真实专家评测集。

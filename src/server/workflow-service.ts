@@ -78,6 +78,12 @@ import {
   preparePiRuntimeConfig,
   type PiRuntimeConfig,
 } from './pi-investigation';
+import {
+  PI_PROBE_SUGGESTION_INSTRUCTION,
+  extractPiProbeSuggestions,
+  piProbeSuggestionKey,
+  validatePiProbeSuggestions,
+} from './pi-probe-suggestions';
 import { renderHtmlToPdf } from './report-pdf';
 import {
   HARNESS_ACTOR,
@@ -217,6 +223,8 @@ export interface WorkflowServiceOptions {
   pdfChromePath?: string | null;
   /** 可选：Pi Runtime 真实模型配置（见 pi-investigation.ts）；省略时 Pi 调查接口返回 503。 */
   piRuntime?: PiRuntimeConfig | null;
+  /** 测试注入 scripted/fake bridge 用；提供时跳过真实 Pi SDK bridge 创建。scripted 输出不等于真实模型联调。 */
+  piBridge?: AgentRuntimeBridge;
   /** 生成模式的 Pi agent 目录；默认 <dataDir>/pi-agent（内存库时使用系统临时目录）。 */
   piAgentDir?: string;
 }
@@ -352,6 +360,7 @@ export class QualityWorkflowService {
   private readonly pdfCache = new Map<string, Buffer>();
   private piConfig: PiRuntimeConfig | null;
   private piBridge: AgentRuntimeBridge | null = null;
+  private readonly piBridgeOverride: AgentRuntimeBridge | null;
   private readonly piAgentDir: string;
   private readonly piRunning = new Set<string>();
 
@@ -386,6 +395,7 @@ export class QualityWorkflowService {
     this.notificationChannel = options.notificationChannel ?? null;
     this.pdfChromePath = options.pdfChromePath ?? undefined;
     this.piConfig = options.piRuntime ?? null;
+    this.piBridgeOverride = options.piBridge ?? null;
     this.piAgentDir =
       options.piAgentDir ??
       (dbPath !== ':memory:' ? join(dirname(dbPath), 'pi-agent') : join(tmpdir(), 'qualisleuth-pi-agent'));
@@ -394,6 +404,10 @@ export class QualityWorkflowService {
   private async initPiRuntime(): Promise<void> {
     if (!this.piConfig) {
       this.piBridge = null;
+      return;
+    }
+    if (this.piBridgeOverride) {
+      this.piBridge = this.piBridgeOverride;
       return;
     }
     this.piConfig = await preparePiRuntimeConfig(this.piConfig, this.piAgentDir);
@@ -2360,7 +2374,9 @@ export class QualityWorkflowService {
    * Pi Runtime 真实模型调查（只读取证）：
    * - 仅 S4 假设检验、范围已确认、无待审批 / 暂停时允许；
    * - 模型只能调用 ToolProxy 授权的只读工具；每次调用经 Harness.executeTool 门禁并登记 Evidence；
-   * - 工具事件与证据进入哈希链 Trace，运行摘要写入时间线和 workflow_meta；不绕过任何人工审批门禁。
+   * - 工具事件与证据进入哈希链 Trace，运行摘要写入时间线和 workflow_meta；不绕过任何人工审批门禁；
+   * - 模型在最终回复末尾输出的结构化探针建议经 Host 校验（白名单只读工具/参数 schema/注入扫描）
+   *   后写回 nextSteps 成为待执行探针，不合格一律拒绝并记录；执行仍走 executeProbe 的统一鉴权与工具拦截。
    */
   async runPiInvestigation(caseId: string, principal: Principal, input: { task?: string } = {}) {
     if (!this.piConfig || !this.piBridge) {
@@ -2374,6 +2390,7 @@ export class QualityWorkflowService {
     this.assertCaseCommand(principal, caseId, '启动 Pi 调查');
     const parsedInput = parseStatus(piInvestigationInputSchema, input, 'Pi 调查请求');
     const task = parsedInput.task ?? DEFAULT_PI_INVESTIGATION_TASK;
+    const bridgeTask = `${task}\n\n${PI_PROBE_SUGGESTION_INSTRUCTION}`;
     const projection = await this.harness.getCase(caseId, { allowExpiredPendingApproval: true });
     this.assertRunnable(projection);
     if (projection.stage !== 'hypothesis_testing') {
@@ -2394,7 +2411,7 @@ export class QualityWorkflowService {
       caseId,
       runId,
       stage: projection.stage,
-      task,
+      task: bridgeTask,
       policySnapshot: this.policy,
       context: {
         caseSummary: `${projection.title}（${projection.product} / ${projection.factory} ${projection.line}；缺陷：${projection.defect}）`,
@@ -2516,6 +2533,92 @@ export class QualityWorkflowService {
           : `运行 ${result.status}${result.errorCode ? `（${result.errorCode}）` : ''}`,
       evidenceIds,
     });
+
+    // Pi 结构化探针建议：Host 校验后写回 nextSteps；不合格一律拒绝并记录，不静默降级冒充成功。
+    let probeSuggestionReport: {
+      structuredOutputFound: boolean;
+      accepted: { stepId: string; toolId: string }[];
+      rejected: { toolId: string | null; reason: string }[];
+    } = { structuredOutputFound: false, accepted: [], rejected: [] };
+    const extracted = extractPiProbeSuggestions(finalText);
+    if (extracted.error) {
+      probeSuggestionReport = {
+        structuredOutputFound: true,
+        accepted: [],
+        rejected: [{ toolId: null, reason: extracted.error }],
+      };
+      insertTimeline(meta, {
+        time: clockLabel(this.now()),
+        kind: 'warning',
+        meta: 'Pi 探针建议校验',
+        title: 'Pi 结构化探针建议解析失败，已全部拒绝',
+        warning: extracted.error,
+      });
+    } else if (!extracted.found) {
+      insertTimeline(meta, {
+        time: clockLabel(this.now()),
+        kind: 'warning',
+        meta: 'Pi 探针建议校验',
+        title: 'Pi 未输出结构化探针建议，nextSteps 未变更',
+        warning: '模型未输出结构化探针建议；nextSteps 未变更，不视为建议已采纳。',
+      });
+    } else {
+      const existingKeys = meta.nextSteps
+        .filter((step) => step.kind === 'pi_suggested' && step.status === 'ready')
+        .map((step) => {
+          const toolId = step.probeContext?.toolId;
+          const params = step.probeContext?.params;
+          return toolId && params ? piProbeSuggestionKey(toolId, params) : null;
+        })
+        .filter((key): key is string => Boolean(key));
+      const suggestionValidation = validatePiProbeSuggestions(extracted.suggestions, this.registry, {
+        hypothesisIds: Object.keys(projection.hypotheses),
+        existingKeys,
+      });
+      const acceptedSteps: { stepId: string; toolId: string }[] = [];
+      for (const suggestion of suggestionValidation.accepted) {
+        const stepId = `ns-pi-${randomUUID().slice(0, 8)}`;
+        const rationalePreview =
+          suggestion.rationale.length > 120 ? `${suggestion.rationale.slice(0, 117)}…` : suggestion.rationale;
+        meta.nextSteps.push({
+          id: stepId,
+          kind: 'pi_suggested',
+          title: `Pi 建议探针：${suggestion.toolId}`,
+          mode: 'auto',
+          gain: suggestion.gain ?? 0.5,
+          ...(suggestion.hypothesisId ? { hypothesisId: suggestion.hypothesisId } : {}),
+          status: 'ready',
+          actionLabel: '立即执行',
+          subLabel: `Pi 结构化建议（已过 Host 校验）· ${rationalePreview}`,
+          icon: 'search',
+          probeContext: {
+            toolId: suggestion.toolId,
+            params: suggestion.params,
+            rationale: suggestion.rationale,
+            expectedEvidence: suggestion.expectedEvidence,
+            source: 'pi',
+            ...(suggestion.hypothesisId ? { targetHypothesisId: suggestion.hypothesisId } : {}),
+          },
+        });
+        acceptedSteps.push({ stepId, toolId: suggestion.toolId });
+      }
+      probeSuggestionReport = {
+        structuredOutputFound: true,
+        accepted: acceptedSteps,
+        rejected: suggestionValidation.rejected,
+      };
+      const acceptedText = acceptedSteps.length ? acceptedSteps.map((item) => item.toolId).join('、') : '无';
+      const rejectedText = suggestionValidation.rejected.length
+        ? suggestionValidation.rejected.map((item) => `${item.toolId ?? '未知工具'}：${item.reason}`).join('；')
+        : '无';
+      insertTimeline(meta, {
+        time: clockLabel(this.now()),
+        kind: 'agent',
+        meta: 'Pi 探针建议校验',
+        title: `Pi 探针建议校验：接受 ${acceptedSteps.length} 条写回 nextSteps、拒绝 ${suggestionValidation.rejected.length} 条`,
+        result: `接受：${acceptedText}；拒绝：${rejectedText}。接受仅成为待执行探针，执行仍走工具拦截与审批链路。`,
+      });
+    }
     await this.saveMeta(caseId, meta);
     const state = await this.afterMutation(caseId);
     return {
@@ -2528,6 +2631,7 @@ export class QualityWorkflowService {
         model: modelLabel,
         toolCalls,
         evidenceIds,
+        probeSuggestions: probeSuggestionReport,
         case: state.case,
         approvals: state.approvals,
       },
@@ -2765,6 +2869,45 @@ export class QualityWorkflowService {
         result: `命中 ${hits.length} 条已审核案例（${hitsText}）；参考材料，仅作方向参考 · 登记 ${evidenceId}`,
         evidenceIds: [evidenceId],
       });
+    } else if (step.kind === 'pi_suggested') {
+      const probe = step.probeContext;
+      if (!probe?.toolId || !probe.params) {
+        throw validation('Pi 建议探针缺少 toolId/params，不能执行。');
+      }
+      const { toolId, params } = probe;
+      // 执行前复检：防 meta 被篡改后借 Pi 探针执行未注册/写工具。
+      const descriptor = this.registry.get(toolId);
+      if (!descriptor || descriptor.risk !== 'read') {
+        throw validation(`Pi 建议探针工具 ${toolId} 不存在或不是只读工具，不能执行。`);
+      }
+      const result = await this.harness.executeTool(
+        caseId,
+        { toolId, params },
+        {
+          principal,
+          sourceHealth: this.sourceHealthMap(),
+          actor: { role: 'agent', name: 'Pi Runtime' },
+          requestId: `REQ-${caseId}-${stepId}`,
+        },
+      );
+      if (result.outcome.decision !== 'allow' || !['ok', 'partial'].includes(result.outcome.outcome)) {
+        throw this.toolFailure(result.outcome);
+      }
+      const evidenceId = result.evidenceIds[0];
+      if (!evidenceId) throw new ApiError(502, 'SOURCE_UNAVAILABLE', '工具未产生可用证据。');
+      projection = result.projection;
+      step.status = 'done';
+      step.doneSummary = `Pi 建议探针 ${toolId} 已执行 · 登记证据 ${evidenceId}（仅登记证据，不自动确认假设）`;
+      step.evidenceId = evidenceId;
+      insertTimeline(meta, {
+        time: clockLabel(this.now()),
+        kind: 'agent',
+        meta: 'Pi 建议探针',
+        title: `Pi 建议探针 ${toolId} 已执行`,
+        code: `${toolId}(${JSON.stringify(params)})`.slice(0, 200),
+        result: `理由：${(probe.rationale ?? '').slice(0, 120)}；预期证据：${(probe.expectedEvidence ?? '').slice(0, 120)}；登记 ${evidenceId}（仅登记证据，不自动确认假设）`,
+        evidenceIds: [evidenceId],
+      });
     } else {
       throw validation(`不支持的自动探针类型 ${step.kind}。`);
     }
@@ -2954,7 +3097,7 @@ export class QualityWorkflowService {
         hypothesisId: candidate.id,
         title: isSupported ? `确认候选根因 ${candidate.id}` : '裁定根因候选（证据不足）',
         summary: isSupported
-          ? `${candidate.statement}。3 项验证探针已完成，支持与反驳证据均已记录；确认前只写作候选根因。`
+          ? `${candidate.statement}。${meta.nextSteps.length} 项验证探针已完成，支持与反驳证据均已记录；确认前只写作候选根因。`
           : `当前候选假设 ${candidate.id} 尚不足以满足根因确认规则。批准将把案件标记为未定位并保留全部证据。`,
         impact: isSupported ? '批准后进入 S6 措施与验证草稿；Agent 不会自动执行任何动作。' : '案件转为未定位，不强判根因。',
         risk: isSupported ? '反证与缺失项仍需在根因说明中保留。' : '证据不足时不得将候选写成已证实根因。',

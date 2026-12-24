@@ -37,7 +37,7 @@ const timelineItemSchema = z.object({
 
 const nextStepSchema = z.object({
   id: z.string().min(1),
-  kind: z.enum(['spi_thickness', 'oven_retest', 'similar_cases', 'generic']),
+  kind: z.enum(['spi_thickness', 'oven_retest', 'similar_cases', 'pi_suggested', 'generic']),
   title: z.string().min(1),
   mode: z.enum(['auto', 'field']),
   gain: z.number(),
@@ -57,6 +57,10 @@ const nextStepSchema = z.object({
       targetHypothesisId: z.string().optional(),
       toolId: z.string().optional(),
       range: z.string().optional(),
+      params: z.record(z.string(), z.unknown()).optional(),
+      rationale: z.string().optional(),
+      expectedEvidence: z.string().optional(),
+      source: z.enum(['template', 'pi']).optional(),
     })
     .optional(),
 });

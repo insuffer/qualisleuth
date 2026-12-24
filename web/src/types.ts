@@ -219,7 +219,7 @@ export interface TimelineItem {
   traceSeq?: number;
 }
 
-export type NextStepKind = 'spi_thickness' | 'oven_retest' | 'similar_cases' | 'generic';
+export type NextStepKind = 'spi_thickness' | 'oven_retest' | 'similar_cases' | 'pi_suggested' | 'generic';
 
 export interface ProbeContext {
   line?: string;
@@ -230,6 +230,14 @@ export interface ProbeContext {
   /** 通用模板探针使用：只读工具 ID（如 mes.query_lots）与时间窗。 */
   toolId?: string;
   range?: string;
+  /** pi_suggested 探针的工具参数，来自模型建议且已通过 Host 校验（执行时仍走工具拦截）。 */
+  params?: Record<string, unknown>;
+  /** pi_suggested 探针的建议理由（模型输出，已过注入扫描）。 */
+  rationale?: string;
+  /** pi_suggested 探针的预期证据（模型输出，已过注入扫描）。 */
+  expectedEvidence?: string;
+  /** 探针来源：确定性模板或 Pi 结构化建议。 */
+  source?: 'template' | 'pi';
 }
 
 export interface NextStep {

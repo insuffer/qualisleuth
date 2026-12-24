@@ -703,20 +703,37 @@ export function createApp(service: QualityWorkflowService, options: CreateAppOpt
     const after = Number.isFinite(afterRaw) && afterRaw > 0 ? afterRaw : 0;
     return streamSSE(c, async (stream) => {
       let closed = false;
+      // 重连语义：先订阅再回放，回放期间的实时事件先缓冲；回放后只 flush seq 大于回放最大值的
+      // trace 事件，避免同一 seq 因“回放 + 实时”双通道重复下发（不丢、不重）。
+      let replayCompleted = false;
+      let lastSentTraceSeq = after;
+      const pending: { event: string; data: unknown; id?: number }[] = [];
+      const writeNow = (event: string, data: unknown, id?: number) => {
+        if (closed) return;
+        if (event === 'trace' && id !== undefined) {
+          if (id <= lastSentTraceSeq) return;
+          lastSentTraceSeq = id;
+        }
+        void stream
+          .writeSSE({
+            ...(id !== undefined ? { id: String(id) } : {}),
+            event,
+            data: JSON.stringify(data),
+          })
+          .catch(() => {
+            closed = true;
+          });
+      };
       const subscriber = {
         caseId,
         principal,
         send: (event: string, data: unknown, id?: number) => {
           if (closed) return;
-          void stream
-            .writeSSE({
-              ...(id !== undefined ? { id: String(id) } : {}),
-              event,
-              data: JSON.stringify(data),
-            })
-            .catch(() => {
-              closed = true;
-            });
+          if (!replayCompleted) {
+            pending.push({ event, data, id });
+            return;
+          }
+          writeNow(event, data, id);
         },
       };
       const unsubscribe = service.subscribe(subscriber);
@@ -736,7 +753,14 @@ export function createApp(service: QualityWorkflowService, options: CreateAppOpt
       const replay = await service.webTraceAfter(after, caseId ?? undefined, principal);
       for (const event of replay) {
         if (closed) break;
+        lastSentTraceSeq = Math.max(lastSentTraceSeq, event.seq);
         await stream.writeSSE({ id: String(event.seq), event: 'trace', data: JSON.stringify(event) });
+      }
+      // 同步 drain：期间不会有新的 send 插队；先置 replayCompleted，后续实时事件直接 writeNow。
+      replayCompleted = true;
+      for (const item of pending.splice(0)) {
+        if (closed) break;
+        writeNow(item.event, item.data, item.id);
       }
       while (!closed) {
         await stream.sleep(10_000);
