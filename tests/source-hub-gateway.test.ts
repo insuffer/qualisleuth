@@ -63,7 +63,15 @@ describe('C3 Source Hub 参考网关（独立 HTTP 服务）+ HttpSourceHub + Ho
     const health = await jsonRequest(`${base}/health`);
     expect(health.status).toBe(200);
     expect(health.json).toMatchObject({ ok: true, service: 'qualisleuth-source-hub-gateway', authRequired: true });
-    expect(health.json.tools).toEqual(['spi.get_thickness', 'spc.get_profile', 'knowledge.search_similar', 'mes.query_lots']);
+    expect(health.json.tools).toEqual([
+      'spi.get_thickness',
+      'spc.get_profile',
+      'knowledge.search_similar',
+      'mes.query_lots',
+      'xray.inspect_joints',
+      'lab.cross_section',
+      'equipment.query_logs',
+    ]);
     expect((await jsonRequest(`${base}/tools`)).status).toBe(401);
     expect((await jsonRequest(`${base}/tools`, { headers: { Authorization: 'Bearer wrong-token' } })).status).toBe(401);
     const tools = await jsonRequest(`${base}/tools`, { headers: { Authorization: `Bearer ${TOKEN}` } });
@@ -73,6 +81,9 @@ describe('C3 Source Hub 参考网关（独立 HTTP 服务）+ HttpSourceHub + Ho
       'spc.get_profile',
       'knowledge.search_similar',
       'mes.query_lots',
+      'xray.inspect_joints',
+      'lab.cross_section',
+      'equipment.query_logs',
     ]);
 
     // 正常执行：契约通过 + X-Request-Id 回显 + 网关上游返回源数据口径

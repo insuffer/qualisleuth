@@ -238,8 +238,27 @@ export function createApp(service: QualityWorkflowService, options: CreateAppOpt
 
   /* ----------------------------- health & auth ---------------------- */
 
-  app.get('/api/health', (c) =>
-    c.json({
+  app.get('/api/health', async (c) => {
+    // 未认证只给最小健康信息（探活足够）；policyId / Pi 摘要等详情需带凭据才返回。
+    // 注意不能用 resolveUser 判断认证：demo 模式未登录会回落默认演示账号。
+    const principal = await resolvePrincipalFromHeaders(
+      {
+        cookie: c.req.header('cookie'),
+        demoUser: c.req.header('x-demo-user'),
+        authorization: c.req.header('authorization'),
+      },
+      auth,
+    );
+    if (!principal) {
+      return c.json({
+        data: {
+          ok: true,
+          status: 'ok',
+          serverNow: service.now().toISOString(),
+        },
+      });
+    }
+    return c.json({
       data: {
         ok: true,
         serverNow: service.now().toISOString(),
@@ -250,8 +269,8 @@ export function createApp(service: QualityWorkflowService, options: CreateAppOpt
         uptimeSec: Math.floor(process.uptime()),
         piRuntime: service.piRuntimeInfo(),
       },
-    }),
-  );
+    });
+  });
 
   app.get('/api/ready', async (c) => {
     try {
@@ -390,7 +409,8 @@ export function createApp(service: QualityWorkflowService, options: CreateAppOpt
   /* ----------------------------- bootstrap --------------------------- */
 
   app.get('/api/quality/bootstrap', async (c) => {
-    const boot = await service.bootstrap(await resolveUser(c));
+    const principal = await resolveUser(c);
+    const boot = await service.bootstrap(principal);
     // SSO 模式不暴露演示账号目录（切换身份 UI 仅本地 demo 验收可用）。
     const payload = {
       ...boot,
@@ -398,6 +418,7 @@ export function createApp(service: QualityWorkflowService, options: CreateAppOpt
       authMode: auth.mode,
       demoMode: auth.mode === 'demo',
       demoResetEnabled,
+      demoResetAllowed: demoResetEnabled && principal.roles.includes('quality_lead'),
       deployMode,
       piRuntime: service.piRuntimeInfo(),
     };
@@ -688,7 +709,10 @@ export function createApp(service: QualityWorkflowService, options: CreateAppOpt
         '演示数据重置仅在本地 demo 认证模式下可用；生产 / SSO 部署已禁用。',
       );
     }
-    await resolveUser(c);
+    const principal = await resolveUser(c);
+    if (!principal.roles.includes('quality_lead')) {
+      throw new ApiError(403, 'FORBIDDEN', '演示数据重置仅限质量负责人（quality_lead）触发。');
+    }
     await service.resetDemo();
     return c.json({ data: { ok: true, serverNow: service.now().toISOString() } });
   });

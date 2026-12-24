@@ -74,7 +74,7 @@ export function Sidebar({ path, open, onClose }: SidebarProps) {
     connected,
     policy,
     demoMode,
-    demoResetEnabled,
+    demoResetAllowed,
   } = useApp();
   const [menuOpen, setMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -234,7 +234,7 @@ export function Sidebar({ path, open, onClose }: SidebarProps) {
                   当前身份：{user.displayName} · {roleText} · {scopeText}
                 </div>
               )}
-              {demoResetEnabled && (
+              {demoResetAllowed && (
                 <>
                   <div className="profile-menu-divider" />
                   <button type="button" role="menuitem" onClick={() => void handleReset()}>

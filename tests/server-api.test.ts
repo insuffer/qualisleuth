@@ -1359,7 +1359,8 @@ describe('P0-8 后续：生产 SSO 模式（Bearer JWT 验签，无默认账号�
     const demoLogin = await call(ssoApp, 'POST', '/api/auth/demo-login', { body: { userId: QE } });
     expect(demoLogin.status).toBe(404);
     const health = await call(ssoApp, 'GET', '/api/health');
-    expect(health.json.data.authMode).toBe('sso');
+    expect(health.json.data.ok).toBe(true);
+    expect(health.json.data.authMode).toBeUndefined();
 
     const badToken = await call(ssoApp, 'GET', '/api/quality/bootstrap', {
       headers: { Authorization: 'Bearer not.a.jwt' },

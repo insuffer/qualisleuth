@@ -201,7 +201,8 @@ describe('生产 API 加固（createApp）', () => {
     });
     expect(boot.json.data.data.caseOrder).toHaveLength(24);
 
-    const health = await call(app, 'GET', '/api/health');
+    // health 详情（authMode/deployMode 等）需认证后才返回，未认证只给最小健康信息。
+    const health = await call(app, 'GET', '/api/health', { user: 'u-gu-mingyuan' });
     expect(health.status).toBe(200);
     expect(health.json.data).toMatchObject({ ok: true, authMode: 'demo', demoResetEnabled: false, deployMode: 'production' });
     expect(health.headers.get('x-content-type-options')).toBe('nosniff');

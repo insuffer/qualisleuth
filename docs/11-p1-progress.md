@@ -16,7 +16,7 @@
 
 ## 2. 当前仍属 P1 后续（未在本次切片内）
 
-- **P1-2 后续**：结构化探针建议链路已完成（见上表），但只用 scripted fake bridge 验证契约；真实模型在线建议质量、成本/延迟评测待有效凭据。更多 6M1E 探针类型（X-Ray / 切片 / 设备日志等）仍需扩展 ReadOnlyTools + SourceHub 夹具。
+- **P1-2 后续**：结构化探针建议链路已完成（见上表），但只用 scripted fake bridge 验证契约；真实模型在线建议质量、成本/延迟评测待有效凭据。更多探针类型已补 X-Ray / 切片 / 设备日志（见 §6，合成夹具替代证据，阈值待专家确认）。
 - **P1-3 后续**：并发审批与 SSE 重连已完成服务端集成验证；真浏览器 Playwright 双标签 E2E 待有浏览器二进制的环境补跑。
 - **P1-4 真实专家评测集**：按用户要求暂不处理真实数据与真实准确率；当前仅保留合成替代评测集与升级路径。
 - **P1-7 生产指标后端**：当前聚合基于当前服务端 Trace（含演示 / 验收 / 测试案件）；真实线上流量观测需后续接入真实运行环境（升级路径）。
@@ -25,8 +25,8 @@
 
 ```text
 npm run ci
-Test Files  21 passed (21)
-Tests       196 passed (196)
+Test Files  22 passed (22)
+Tests       206 passed (206)
 eval:gate   ok:true
             synthetic: 23/23 passed (replacement_evidence)
             trace: 108 events / 3 cases / recovered 3 / failed 0 / hashChainValid true
@@ -48,3 +48,9 @@ built；npm audit 本地执行环境 registry 策略 403 未复核（CI runner �
 
 - 新增 `tests/p1-remaining.test.ts` 9 用例；全量 21 文件 / 196 用例通过，eval gate 23/23，build 通过。`npm audit` 本轮本地 registry 策略 403 未复核，不宣称 0 vulnerabilities 为本轮本地实测（上一轮 CI runner 已实测通过）。
 - 口径：Pi 建议链路用 scripted fake bridge 验证，未接真实模型；并发/重连为服务端集成测试，非浏览器 E2E。真实数据、真实准确率、生产部署仍按用户要求暂缓。
+
+## 6. 2026-12-24 低危三项 + 更多探针类型轮
+
+- 低危三项：`/api/health` 未认证只返回最小健康信息（ok/status/serverNow），policyId/Pi 摘要等详情需带凭据（demo 默认账号回落不算认证）；`createCase` owner 由服务端从登录 Principal 派生，请求 schema strict 拒绝客户端自报 owner/ownerName，前端建案表单负责人改为只读展示当前账号；demo reset 仅 quality_lead 可触发（其他角色 403，生产/SSO 仍 404 禁用），bootstrap 新增 `demoResetAllowed` 供 UI 显隐。
+- 新增三类只读探针（`src/server/demo-tools.ts`，与 SPI 一起注册为 `DEMO_PROBE_TOOLS`，Source Hub 网关白名单同步）：`xray.inspect_joints`（检验记录，S4、需范围确认，SMT 03 夹具）、`lab.cross_section`（QMS，S4、需范围确认，SMT 03 / 组装 01 夹具）、`equipment.query_logs`（SPC，S1/S4，RF-03 夹具）。参数 schema strict，未覆盖产线/设备 fail-closed 返回 error 不套用夹具；只报原始夹具值，空洞率/IMC/裂纹判定阈值标注待专家确认，不下合格结论；证据 limitations 标注合成夹具替代证据。Pi `probeSuggestions` 白名单自动覆盖新工具，通用探针支持 toolId+params 形式执行，6M1E 模板引用新探针（假设条数与默认 nextSteps 数量不变）。
+- 新增 `tests/low-risk-and-probes.test.ts` 10 用例；全量 22 文件 / 206 用例通过，eval gate 23/23，build 通过。`npm audit` 本地 registry 策略 403 未复核（CI runner 实测）。真实数据、真实准确率、生产部署仍暂缓；新探针为合成夹具替代证据，不证明真实产线效果。

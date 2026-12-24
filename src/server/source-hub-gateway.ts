@@ -30,6 +30,9 @@ export const SOURCE_HUB_GATEWAY_TOOL_IDS = [
   'spc.get_profile',
   'knowledge.search_similar',
   'mes.query_lots',
+  'xray.inspect_joints',
+  'lab.cross_section',
+  'equipment.query_logs',
 ] as const;
 
 const GATEWAY_TOOL_CATALOG: Array<{ id: string; description: string }> = [
@@ -37,6 +40,9 @@ const GATEWAY_TOOL_CATALOG: Array<{ id: string; description: string }> = [
   { id: 'spc.get_profile', description: 'SPC 炉温曲线峰值与基线（只读）' },
   { id: 'knowledge.search_similar', description: '已审核相似历史案例检索（参考材料）' },
   { id: 'mes.query_lots', description: 'MES 批次与疑似异常批次查询（只读）' },
+  { id: 'xray.inspect_joints', description: 'X-Ray 焊点空洞检查（只读，阈值待专家确认）' },
+  { id: 'lab.cross_section', description: '切片分析 IMC 与裂纹观察（只读，标准待专家确认）' },
+  { id: 'equipment.query_logs', description: '设备日志事件与报警查询（只读）' },
 ];
 
 const executeBodySchema = z.object({
@@ -53,7 +59,7 @@ export interface SourceHubGatewayOptions {
   /** 上游适配器；默认 DemoSourceHub（确定性演示数据）。 */
   upstream?: SourceHubPort;
   now?: () => Date;
-  /** 允许的工具白名单；默认 4 个演示 / 只读质量工具。 */
+  /** 允许的工具白名单；默认 7 个演示 / 只读质量工具。 */
   toolIds?: readonly string[];
   /** 单次 Gateway→上游 / 响应超时预算（ms），仅作为后续真实适配器超时依据。 */
   upstreamTimeoutMs?: number;

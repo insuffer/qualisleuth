@@ -320,10 +320,12 @@ describe('C2 QualiRoot SSO 联调：OIDC 授权码登录 + HttpOnly 会话 Cooki
     expect(afterLogout.status).toBe(401);
     void clock;
 
-    // 5) Bearer Token 通道在 OIDC 配置下仍可用（API 客户端 / 脚本）
+    // 5) 未认证 health 只返回最小信息（不暴露 authMode 等详情）
     const bearer = await app.request('/api/health');
     expect(bearer.status).toBe(200);
-    expect(((await bearer.json()) as any).data.authMode).toBe('sso');
+    const bearerJson = (await bearer.json()) as any;
+    expect(bearerJson.data.ok).toBe(true);
+    expect(bearerJson.data.authMode).toBeUndefined();
   });
 
   it('负向：demo 模式未启用 OIDC 404；state 缺失 / 不匹配 / 篡改 / 过期 400；IdP 错误 401；token 端点 5xx / 非 JSON 502；id_token 错误 aud / 过期 / 非法 claims 401', async () => {

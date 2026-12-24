@@ -62,7 +62,7 @@ const POLICY_SWITCHES = [
 ];
 
 export function SettingsPage() {
-  const { pushToast, resetDemo, demoResetEnabled, deployMode } = useApp();
+  const { pushToast, resetDemo, demoResetEnabled, demoResetAllowed, deployMode } = useApp();
   const [resetOpen, setResetOpen] = useState(false);
 
   return (
@@ -226,10 +226,16 @@ export function SettingsPage() {
                   <p className="reset-desc">
                     重置后，服务端会清空审批、探针、假设与 Trace 并重新由 Harness 重放种子（回到 S2 范围界定待审批）。
                   </p>
-                  <button type="button" className="btn btn-danger-outline btn-block" onClick={() => setResetOpen(true)}>
-                    <RotateCcw size={14} />
-                    重置演示数据
-                  </button>
+                  {demoResetAllowed ? (
+                    <button type="button" className="btn btn-danger-outline btn-block" onClick={() => setResetOpen(true)}>
+                      <RotateCcw size={14} />
+                      重置演示数据
+                    </button>
+                  ) : (
+                    <p className="reset-desc">
+                      演示数据重置仅限质量负责人（quality_lead）账号触发；当前账号无此权限。
+                    </p>
+                  )}
                 </>
               ) : (
                 <p className="reset-desc">

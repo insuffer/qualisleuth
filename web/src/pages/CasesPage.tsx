@@ -297,21 +297,16 @@ function CreateCaseModal({
     line: string;
     factory: string;
     priority: 'P1' | 'P2' | 'P3';
-    owner: string;
   }) => boolean | Promise<boolean>;
 }) {
-  const { user, users } = useApp();
+  const { user } = useApp();
   const [title, setTitle] = useState('');
   const [product, setProduct] = useState('');
   const [defect, setDefect] = useState('');
   const [line, setLine] = useState('SMT 03 线');
   const [factory, setFactory] = useState('苏州二厂');
   const [priority, setPriority] = useState<'P1' | 'P2' | 'P3'>('P2');
-  const [owner, setOwner] = useState(user.displayName);
   const [error, setError] = useState('');
-  const ownerOptions = Array.from(
-    new Set([user.displayName, ...users.map((candidate) => candidate.displayName)]),
-  );
 
   const reset = () => {
     setTitle('');
@@ -320,7 +315,6 @@ function CreateCaseModal({
     setLine('SMT 03 线');
     setFactory('苏州二厂');
     setPriority('P2');
-    setOwner(user.displayName);
     setError('');
   };
 
@@ -337,7 +331,6 @@ function CreateCaseModal({
       line: line.trim(),
       factory,
       priority,
-      owner,
     });
     if (ok) reset();
   };
@@ -461,13 +454,8 @@ function CreateCaseModal({
           </div>
           <div className="field-row">
             <label htmlFor="new-owner">责任 QE</label>
-            <select id="new-owner" className="input" value={owner} onChange={(event) => setOwner(event.target.value)}>
-              {ownerOptions.map((name) => (
-                <option key={name} value={name}>
-                  {name}
-                </option>
-              ))}
-            </select>
+            <input id="new-owner" className="input" type="text" value={user.displayName} disabled />
+            <span className="field-hint">负责人由服务端按登录账号确定，不可自报。</span>
           </div>
           <div className="field-row">
             <label htmlFor="new-window">发现时间窗</label>

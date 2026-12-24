@@ -59,6 +59,198 @@ export const spiThicknessTool: ToolDescriptor<z.infer<typeof SpiInput>, z.infer<
   ],
 };
 
+
+/* ------------------------------------------------------------------ */
+/* X-Ray / 切片 / 设备日志探针（P1 后续：更多探针类型）                */
+/* 全部只读、S4 可用；只回原始夹具值，判定阈值待专家确认，不下结论。  */
+/* ------------------------------------------------------------------ */
+
+const XrayInput = z
+  .object({
+    line: z.string().min(1),
+    lotId: z.string().min(1).optional(),
+    sampleCount: z.number().int().min(1).max(200),
+  })
+  .strict();
+const XrayOutput = z.object({
+  inspectedJoints: z.number().int().nonnegative(),
+  voidRatePercent: z.number(),
+  maxVoidPercent: z.number(),
+  finding: z.string().min(1),
+});
+
+export const xrayInspectJointsTool: ToolDescriptor<z.infer<typeof XrayInput>, z.infer<typeof XrayOutput>> = {
+  id: 'xray.inspect_joints',
+  description: 'X-Ray 焊点空洞检查（只读，范围确认后的假设检验阶段）；只报原始空洞率，判定阈值待专家确认。',
+  risk: 'read',
+  sourceSystem: '检验记录',
+  allowedStages: ['hypothesis_testing'],
+  requiresScopeConfirmed: true,
+  inputSchema: XrayInput,
+  outputSchema: XrayOutput,
+  redact: (output) => ({ ...output }),
+  dataScopeSelector: (params) => ({ lines: [params.line] }),
+  toEvidenceDrafts: ({ params, output, result, limitations }): EvidenceDraft[] => [
+    {
+      kind: 'inspection',
+      claim: `X-Ray 焊点检查 ${params.line}：抽检焊点 ${output.inspectedJoints} 个，平均空洞率 ${output.voidRatePercent}%，最大单点空洞率 ${output.maxVoidPercent}%（判定阈值待专家确认，本结果不下合格结论）`,
+      status: 'verified',
+      provenance: {
+        system: result.sourceSystem,
+        sourceId: result.sourceId,
+        queryId: result.queryId,
+        recordIds: [...result.recordIds],
+        observedAt: result.observedAt,
+        ...(result.asOf ? { asOf: result.asOf } : {}),
+        ...(result.units ? { units: result.units } : {}),
+        ...(result.timezone ? { timezone: result.timezone } : {}),
+        ...(result.sampleSize ? { sampleSize: result.sampleSize } : {}),
+      },
+      limitations: [
+        ...limitations,
+        '空洞率判定阈值待专家确认，不下合格/不合格结论',
+        'X-Ray 为抽检成像，未抽检焊点不在结论范围内',
+      ],
+      payloadPreview: [
+        { field: 'line', value: params.line },
+        { field: 'inspected_joints', value: String(output.inspectedJoints) },
+        { field: 'void_rate', value: `${output.voidRatePercent} %` },
+        { field: 'max_void', value: `${output.maxVoidPercent} %` },
+        { field: 'finding', value: output.finding },
+      ],
+    },
+  ],
+};
+
+const CrossSectionInput = z
+  .object({
+    line: z.string().min(1),
+    lotId: z.string().min(1),
+    sampleCount: z.number().int().min(1).max(50),
+  })
+  .strict();
+const CrossSectionOutput = z.object({
+  samples: z.number().int().nonnegative(),
+  imcThicknessUm: z.number(),
+  crackObserved: z.boolean(),
+  finding: z.string().min(1),
+});
+
+export const labCrossSectionTool: ToolDescriptor<
+  z.infer<typeof CrossSectionInput>,
+  z.infer<typeof CrossSectionOutput>
+> = {
+  id: 'lab.cross_section',
+  description: '切片分析（只读，范围确认后的假设检验阶段）；只报 IMC 厚度与裂纹原始观察，判定标准待专家确认。',
+  risk: 'read',
+  sourceSystem: 'QMS',
+  allowedStages: ['hypothesis_testing'],
+  requiresScopeConfirmed: true,
+  inputSchema: CrossSectionInput,
+  outputSchema: CrossSectionOutput,
+  redact: (output) => ({ ...output }),
+  dataScopeSelector: (params) => ({ lines: [params.line] }),
+  toEvidenceDrafts: ({ params, output, result, limitations }): EvidenceDraft[] => [
+    {
+      kind: 'inspection',
+      claim: `切片分析 ${params.line} 批次 ${params.lotId}：样本 ${output.samples} 个，IMC 层厚度 ${output.imcThicknessUm}μm，${output.crackObserved ? '观察到裂纹' : '未观察到裂纹'}（判定标准待专家确认）`,
+      status: 'verified',
+      provenance: {
+        system: result.sourceSystem,
+        sourceId: result.sourceId,
+        queryId: result.queryId,
+        recordIds: [...result.recordIds],
+        observedAt: result.observedAt,
+        ...(result.asOf ? { asOf: result.asOf } : {}),
+        ...(result.units ? { units: result.units } : {}),
+        ...(result.timezone ? { timezone: result.timezone } : {}),
+        ...(result.sampleSize ? { sampleSize: result.sampleSize } : {}),
+      },
+      limitations: [
+        ...limitations,
+        '切片为破坏性抽检，样本量有限',
+        'IMC 厚度与裂纹判定标准待专家确认',
+      ],
+      payloadPreview: [
+        { field: 'line', value: params.line },
+        { field: 'lot_id', value: params.lotId },
+        { field: 'samples', value: String(output.samples) },
+        { field: 'imc_thickness', value: `${output.imcThicknessUm} μm` },
+        { field: 'crack_observed', value: output.crackObserved ? '是' : '否' },
+        { field: 'finding', value: output.finding },
+      ],
+    },
+  ],
+};
+
+const EquipmentLogsInput = z
+  .object({
+    equipmentId: z.string().min(1),
+    range: z.enum(['24h', '72h', '7d']),
+    severity: z.enum(['info', 'warning', 'alarm']).optional(),
+  })
+  .strict();
+const EquipmentLogsOutput = z.object({
+  eventCount: z.number().int().nonnegative(),
+  alarmCount: z.number().int().nonnegative(),
+  latestAlarmCode: z.string().nullable(),
+  window: z.string().min(1),
+});
+
+export const equipmentQueryLogsTool: ToolDescriptor<
+  z.infer<typeof EquipmentLogsInput>,
+  z.infer<typeof EquipmentLogsOutput>
+> = {
+  id: 'equipment.query_logs',
+  description: '设备日志查询（只读，事实取证与假设检验阶段）；返回事件/报警计数与最近报警码。',
+  risk: 'read',
+  sourceSystem: 'SPC',
+  allowedStages: ['fact_finding', 'hypothesis_testing'],
+  inputSchema: EquipmentLogsInput,
+  outputSchema: EquipmentLogsOutput,
+  redact: (output) => ({ ...output }),
+  dataScopeSelector: (params) => ({ equipmentIds: [params.equipmentId] }),
+  toEvidenceDrafts: ({ params, output, result, limitations }): EvidenceDraft[] => [
+    {
+      kind: 'spc',
+      claim: `设备日志 ${params.equipmentId} 近 ${params.range}：事件 ${output.eventCount} 条，报警 ${output.alarmCount} 条${output.latestAlarmCode ? `，最近报警码 ${output.latestAlarmCode}` : ''}（日志为设备端记录，需与现场点检互证）`,
+      status: 'verified',
+      provenance: {
+        system: result.sourceSystem,
+        sourceId: result.sourceId,
+        queryId: result.queryId,
+        recordIds: [...result.recordIds],
+        observedAt: result.observedAt,
+        ...(result.asOf ? { asOf: result.asOf } : {}),
+        ...(result.units ? { units: result.units } : {}),
+        ...(result.timezone ? { timezone: result.timezone } : {}),
+        ...(result.sampleSize ? { sampleSize: result.sampleSize } : {}),
+      },
+      limitations: [
+        ...limitations,
+        '设备日志完整性依赖设备端采集，未记录事件不在范围内',
+      ],
+      payloadPreview: [
+        { field: 'equipment_id', value: params.equipmentId },
+        { field: 'window', value: output.window },
+        { field: 'event_count', value: String(output.eventCount) },
+        { field: 'alarm_count', value: String(output.alarmCount) },
+        ...(output.latestAlarmCode
+          ? [{ field: 'latest_alarm_code', value: output.latestAlarmCode }]
+          : []),
+      ],
+    },
+  ],
+};
+
+/** 服务端演示探针全集（SPI + X-Ray + 切片 + 设备日志），与 core 内置只读工具一起注册。 */
+export const DEMO_PROBE_TOOLS = [
+  spiThicknessTool,
+  xrayInspectJointsTool,
+  labCrossSectionTool,
+  equipmentQueryLogsTool,
+] as const;
+
 /**
  * 领域合成夹具 Source Hub（P0-2 降级替代方案）：
  * - 仅覆盖明确登记的夹具场景（SMT 03 / 机加 02 / 组装 01 等），按输入症状 / 产线返回对应夹具数据；
@@ -204,6 +396,115 @@ export class DemoSourceHub implements SourceHubPort {
           status: 'ok',
           limitations: [this.syntheticNote],
         };
+      }
+      case 'xray.inspect_joints': {
+        const p = params as { line?: string };
+        const line = String(p.line ?? '');
+        if (!isSmt03(line)) {
+          return {
+            ...base,
+            sourceSystem: '检验记录',
+            sourceId: 'fixture.xray.uncovered',
+            queryId: `QRY-XRAY-FIXTURE-${context.requestId}`,
+            recordIds: ['NO-FIXTURE'],
+            structured: {},
+            status: 'error',
+            limitations: [this.syntheticNote],
+            partialReason: `合成夹具未覆盖产线「${line}」的 X-Ray 数据；不得套用 SMT 03 夹具，需配置真实检验 Adapter。`,
+          };
+        }
+        return {
+          ...base,
+          sourceSystem: '检验记录',
+          sourceId: 'fixture.xray.smt03',
+          queryId: `QRY-XRAY-FIXTURE-${context.requestId}`,
+          recordIds: ['XRAY-SYN-0318-A', 'XRAY-SYN-0318-B'],
+          units: '%',
+          sampleSize: '合成夹具：SMT 03 线 486 个焊点（非真实记录）',
+          structured: {
+            inspectedJoints: 486,
+            voidRatePercent: 12.4,
+            maxVoidPercent: 31.8,
+            finding: '合成夹具：BGA 焊点存在空洞分布，最大单点空洞率偏高（阈值待专家确认）',
+          },
+          status: 'ok',
+          limitations: [this.syntheticNote],
+        } as SourceHubToolResult;
+      }
+      case 'lab.cross_section': {
+        const p = params as { line?: string };
+        const line = String(p.line ?? '');
+        const isAssembly01 = /组装[\s-]*01/.test(line);
+        if (!isSmt03(line) && !isAssembly01) {
+          return {
+            ...base,
+            sourceSystem: 'QMS',
+            sourceId: 'fixture.lab.uncovered',
+            queryId: `QRY-LAB-FIXTURE-${context.requestId}`,
+            recordIds: ['NO-FIXTURE'],
+            structured: {},
+            status: 'error',
+            limitations: [this.syntheticNote],
+            partialReason: `合成夹具未覆盖产线「${line}」的切片分析；不得套用其他产线夹具，需配置真实实验室 Adapter。`,
+          };
+        }
+        return {
+          ...base,
+          sourceSystem: 'QMS',
+          sourceId: 'fixture.lab.cross_section',
+          queryId: `QRY-LAB-FIXTURE-${context.requestId}`,
+          recordIds: [isAssembly01 ? 'LAB-SYN-CS-02' : 'LAB-SYN-CS-01'],
+          units: 'μm',
+          sampleSize: `合成夹具：${line} 切片样本（非真实记录）`,
+          structured: isAssembly01
+            ? {
+                samples: 4,
+                imcThicknessUm: 1.9,
+                crackObserved: true,
+                finding: '合成夹具：压接切片观察到局部裂纹（标准待专家确认）',
+              }
+            : {
+                samples: 5,
+                imcThicknessUm: 2.8,
+                crackObserved: false,
+                finding: '合成夹具：焊点切片 IMC 层连续，未见裂纹（标准待专家确认）',
+              },
+          status: 'ok',
+          limitations: [this.syntheticNote],
+        } as SourceHubToolResult;
+      }
+      case 'equipment.query_logs': {
+        const p = params as { equipmentId?: string; range?: string };
+        const equipmentId = String(p.equipmentId ?? '');
+        if (equipmentId.toUpperCase() !== 'RF-03') {
+          return {
+            ...base,
+            sourceSystem: 'SPC',
+            sourceId: 'fixture.equipment.uncovered',
+            queryId: `QRY-LOG-FIXTURE-${context.requestId}`,
+            recordIds: ['NO-FIXTURE'],
+            structured: {},
+            status: 'error',
+            limitations: [this.syntheticNote],
+            partialReason: `合成夹具未覆盖设备「${equipmentId}」的日志；需配置真实设备日志 Adapter。`,
+          };
+        }
+        return {
+          ...base,
+          sourceSystem: 'SPC',
+          sourceId: 'fixture.equipment.rf03',
+          queryId: `QRY-LOG-FIXTURE-${context.requestId}`,
+          recordIds: ['LOG-SYN-RF03-A'],
+          sampleSize: '合成夹具：RF-03 设备日志（非真实记录）',
+          structured: {
+            eventCount: 132,
+            alarmCount: 3,
+            latestAlarmCode: 'ALM-Z5-HEAT',
+            window: String(p.range ?? '72h'),
+          },
+          status: 'ok',
+          limitations: [this.syntheticNote],
+        } as SourceHubToolResult;
       }
       default:
         return {

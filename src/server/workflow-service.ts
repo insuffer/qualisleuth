@@ -64,7 +64,7 @@ import { evaluateOvenRetest } from '../quality/investigation/probe-policy';
 import { JsonlFileTraceStorage, MemoryTraceStorage, TraceStore, type TraceStorage } from '../quality/trace/trace-store';
 import { DEMO_USER_LIST } from './auth';
 import { QualityDatabase, type ReportVersionRow } from './db';
-import { DemoSourceHub, spiThicknessTool } from './demo-tools';
+import { DEMO_PROBE_TOOLS, DemoSourceHub } from './demo-tools';
 import { ApiError, conflict, notFound, validation } from './errors';
 import {
   NOTIFICATION_MAX_ATTEMPTS,
@@ -306,8 +306,8 @@ const createCaseSchema = z.object({
   line: z.string().trim().min(1),
   factory: z.string().trim().min(1),
   priority: prioritySchema,
-  owner: z.string().trim().min(1).optional(),
-});
+  // owner 不接受客户端自报：由服务端从登录 Principal 派生（strict 拒绝 owner/ownerName 等多余字段）。
+}).strict();
 
 const addHypothesisSchema = z.object({
   category: hypothesisCategorySchema,
@@ -547,7 +547,7 @@ export class QualityWorkflowService {
     });
     this.registry = new ToolRegistry();
     for (const descriptor of BUILTIN_READ_ONLY_TOOLS) this.registry.register(descriptor);
-    this.registry.register(spiThicknessTool);
+    for (const descriptor of DEMO_PROBE_TOOLS) this.registry.register(descriptor);
     this.toolProxy = new ToolProxy({
       registry: this.registry,
       sourceHub: this.sourceHub,
@@ -2773,10 +2773,45 @@ export class QualityWorkflowService {
             }。待现场炉温复测与其他探针完成后提交根因确认。`,
         updatedAtLabel: '刚刚',
       };
+    } else if (step.kind === 'generic' && step.probeContext?.toolId && step.probeContext?.params) {
+      // 通用探针（模板引用新探针类型）：toolId+params 形式，执行前复检只读，仍走工具拦截。
+      const probe = step.probeContext;
+      const descriptor = this.registry.get(probe.toolId!);
+      if (!descriptor || descriptor.risk !== 'read') {
+        throw validation(`通用探针工具 ${probe.toolId} 不存在或不是只读工具，不能执行。`);
+      }
+      const result = await this.harness.executeTool(
+        caseId,
+        { toolId: probe.toolId!, params: probe.params! },
+        {
+          principal,
+          sourceHealth: this.sourceHealthMap(),
+          actor: { role: 'agent', name: 'Pi Runtime' },
+          requestId: `REQ-${caseId}-${stepId}`,
+        },
+      );
+      if (result.outcome.decision !== 'allow' || !['ok', 'partial'].includes(result.outcome.outcome)) {
+        throw this.toolFailure(result.outcome);
+      }
+      const evidenceId = result.evidenceIds[0];
+      if (!evidenceId) throw new ApiError(502, 'SOURCE_UNAVAILABLE', '工具未产生可用证据。');
+      projection = result.projection;
+      step.status = 'done';
+      step.doneSummary = `通用探针 ${probe.toolId} 已执行 · 登记证据 ${evidenceId}（仅登记证据，不自动确认假设）`;
+      step.evidenceId = evidenceId;
+      insertTimeline(meta, {
+        time: clockLabel(this.now()),
+        kind: 'agent',
+        meta: '通用模板探针',
+        title: `通用探针 ${probe.toolId} 已执行`,
+        code: `${probe.toolId}(${JSON.stringify(probe.params)})`.slice(0, 200),
+        result: `登记 ${evidenceId}（合成夹具 / 过程证据，不直接确认根因；判定阈值待专家确认）`,
+        evidenceIds: [evidenceId],
+      });
     } else if (step.kind === 'generic') {
       const probe = step.probeContext ?? {};
       if (probe.toolId !== 'mes.query_lots') {
-        throw validation(`通用模板探针暂只支持 mes.query_lots（实际：${probe.toolId ?? '缺失'}）。`);
+        throw validation(`通用模板探针暂只支持 mes.query_lots 或 toolId+params 形式（实际：${probe.toolId ?? '缺失'}）。`);
       }
       const result = await this.harness.executeTool(
         caseId,
@@ -3498,7 +3533,7 @@ export class QualityWorkflowService {
           issueId: `NCR-2025-${num}`,
           title: parsed.title,
           priority: parsed.priority,
-          owner: parsed.owner ?? principal.displayName,
+          owner: principal.displayName,
           factory: parsed.factory,
           line: parsed.line,
           product: parsed.product,

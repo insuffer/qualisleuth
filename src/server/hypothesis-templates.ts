@@ -50,7 +50,7 @@ export function buildDefaultHypotheses(context: DefaultHypothesisContext): NewHy
         statement: `${line} 回流焊 / 关键工位参数漂移（温区加热或压力偏离基线）导致${defect}${equipmentHint}`,
         missingEvidence: ['炉温曲线与设备点检记录'],
         verificationProbe: {
-          toolIds: ['spc.get_profile'],
+          toolIds: ['spc.get_profile', 'equipment.query_logs', 'xray.inspect_joints'],
           description: '现场复测炉温曲线并与基线比对（9 点热电偶）',
           humanRequired: true,
           status: 'planned',
@@ -64,7 +64,7 @@ export function buildDefaultHypotheses(context: DefaultHypothesisContext): NewHy
       {
         category: 'method',
         statement: `钢网开孔、印刷或贴装工艺参数设置不当导致${defect}`,
-        missingEvidence: ['印刷 / 贴装参数与钢网检验记录'],
+        missingEvidence: ['印刷 / 贴装参数与钢网检验记录', 'X-Ray 焊点空洞与切片分析记录'],
       },
       {
         category: 'measurement',
@@ -84,7 +84,7 @@ export function buildDefaultHypotheses(context: DefaultHypothesisContext): NewHy
       {
         category: 'machine' satisfies HypothesisCategory,
         statement: `${line} 压装 / 机加设备行程、压力或定位参数漂移导致${defect}${equipmentHint}`,
-        missingEvidence: ['设备点检、压装行程与压力监控记录'],
+        missingEvidence: ['设备点检、压装行程与压力监控记录', '设备日志（报警与参数漂移记录）'],
       },
       {
         category: 'material',
@@ -114,7 +114,7 @@ export function buildDefaultHypotheses(context: DefaultHypothesisContext): NewHy
       {
         category: 'machine' satisfies HypothesisCategory,
         statement: `${line} 压接机 / 装配设备闭合高度、压力或定位参数漂移导致${defect}${equipmentHint}`,
-        missingEvidence: ['压接机参数、模具点检与设备保养记录'],
+        missingEvidence: ['压接机参数、模具点检与设备保养记录', '压接切片分析与设备日志记录'],
       },
       {
         category: 'material',

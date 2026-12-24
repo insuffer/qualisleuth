@@ -112,6 +112,7 @@ export interface BootstrapPayload {
   authMode?: 'demo' | 'sso';
   demoMode?: boolean;
   demoResetEnabled?: boolean;
+  demoResetAllowed?: boolean;
   deployMode?: 'development' | 'production';
   piRuntime?: PiRuntimeView | null;
 }
@@ -243,7 +244,6 @@ export interface CreateCaseInput {
   line: string;
   factory: string;
   priority: 'P1' | 'P2' | 'P3';
-  owner: string;
 }
 
 export interface ReportVersionView {

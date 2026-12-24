@@ -93,6 +93,8 @@ export interface AppContextValue {
   demoMode: boolean;
   /** 是否允许调用演示数据重置（仅本地 demo 模式）。 */
   demoResetEnabled: boolean;
+  /** 当前账号是否可触发演示重置（仅 quality_lead；服务端同样强制）。 */
+  demoResetAllowed: boolean;
   deployMode: 'development' | 'production';
   piRuntime: PiRuntimeView | null;
   connected: boolean;
@@ -561,6 +563,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       managedCaseIds: boot.managedCaseIds,
       demoMode,
       demoResetEnabled: boot.demoResetEnabled ?? demoMode,
+      demoResetAllowed: boot.demoResetAllowed ?? false,
       deployMode: boot.deployMode ?? 'development',
       piRuntime: boot.piRuntime ?? null,
       connected,

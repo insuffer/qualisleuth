@@ -224,7 +224,7 @@ describe('C1 Pi Runtime 真实模型接入：配置解析 / models.json 生成 /
   it('服务未配置 Pi Runtime：/api/health 标注未配置，POST /pi/investigate 返回 503 PI_RUNTIME_NOT_CONFIGURED；其它案件接口不受影响', async () => {
     const service = await QualityWorkflowService.create({ dbPath: ':memory:', tracePath: null });
     const app: Hono = createApp(service);
-    const health = await app.request('/api/health');
+    const health = await app.request('/api/health', { headers: { 'x-demo-user': QE } });
     expect(health.status).toBe(200);
     const healthJson = (await health.json()) as { data: { piRuntime: { configured: boolean } } };
     expect(healthJson.data.piRuntime.configured).toBe(false);
@@ -411,7 +411,15 @@ describe('C1 Pi Runtime 真实模型接入：配置解析 / models.json 生成 /
       expect(request.url).toBe('/v1/chat/completions');
       expect(request.authorization).toBe('Bearer mock-key-in-env');
       const toolNames = (request.body.tools ?? []).map((tool) => tool.function?.name).sort();
-      expect(toolNames).toEqual(['knowledge_search_similar', 'mes_query_lots', 'spc_get_profile', 'spi_get_thickness']);
+      expect(toolNames).toEqual([
+        'equipment_query_logs',
+        'knowledge_search_similar',
+        'lab_cross_section',
+        'mes_query_lots',
+        'spc_get_profile',
+        'spi_get_thickness',
+        'xray_inspect_joints',
+      ]);
     }
     // 第 2 次请求携带第 1 次被拒绝的工具结果（模型据此改参数）
     const secondToolMessage = (mock.requests[1]!.body.messages ?? []).find((message) => message.role === 'tool');
@@ -423,8 +431,8 @@ describe('C1 Pi Runtime 真实模型接入：配置解析 / models.json 生成 /
     expect(thirdToolMessages).toHaveLength(2);
     expect(String(thirdToolMessages[1]!.content)).toContain('EV-023');
 
-    // /api/health 暴露 Pi 配置摘要（不含密钥）
-    const health = await app.request('/api/health');
+    // /api/health 认证后暴露 Pi 配置摘要（不含密钥）
+    const health = await app.request('/api/health', { headers: { 'x-demo-user': QE } });
     const healthText = await health.text();
     expect(healthText).toContain('"configured":true');
     expect(healthText).toContain('mock-investigator');
