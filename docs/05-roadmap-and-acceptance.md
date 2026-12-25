@@ -1,7 +1,7 @@
 # 05 · 迭代路线、任务拆解与验收
 
 > 版本：0.1 · 2026-12-22  
-> 上游：`质量异常调查Agent-Harness整合设计.md` §11–§14、`docs/02-architecture.md`、`docs/04-api-and-data-model.md`
+> 上游：[质量异常调查Agent-Harness整合设计.md](质量异常调查Agent-Harness整合设计.md) §11–§14、`docs/02-architecture.md`、`docs/04-api-and-data-model.md`
 
 原则：**先证明控制面与证据链，再扩展自由度。** 首期保持单主 Agent、只读取证、人在环；是否开放写回、是否引入多 Agent，必须由安全验收与评测结果驱动。
 

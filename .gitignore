@@ -14,3 +14,8 @@ deploy/tls/*.key
 deploy/policy/policy.json
 /backups/
 
+dist/
+coverage/
+.vite/
+*.sqlite
+*.sqlite-journal

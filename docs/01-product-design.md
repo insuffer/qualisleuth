@@ -1,7 +1,7 @@
 # 01 · 产品设计
 
 > 版本：0.1（设计原型）· 2026-12-22  
-> 上游输入：`质量异常调查Agent-Harness整合设计.md`、参考视觉稿  
+> 上游输入：[质量异常调查Agent-Harness整合设计.md](质量异常调查Agent-Harness整合设计.md)、参考视觉稿  
 > 关联：`02-architecture.md`、`03-ui-design-spec.md`、`04-api-and-data-model.md`
 
 ## 1. 产品定位

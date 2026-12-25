@@ -1,7 +1,7 @@
 # 02 · 架构设计：从原型到 Harness 控制面
 
 > 版本：0.1 · 2026-12-22  
-> 上游：`质量异常调查Agent-Harness整合设计.md`  
+> 上游：[质量异常调查Agent-Harness整合设计.md](质量异常调查Agent-Harness整合设计.md)  
 > 原型实现：`web/src/store/AppStore.tsx`、`web/src/types.ts`、`web/src/data/seed.ts`
 
 ## 1. 架构立场：保留 Pi，外挂 Harness
