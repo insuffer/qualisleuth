@@ -1,5 +1,8 @@
 # QualiSleuth · 质量异常调查 Agent
 
+[![CI](https://github.com/insuffer/qualisleuth/actions/workflows/ci.yml/badge.svg)](https://github.com/insuffer/qualisleuth/actions/workflows/ci.yml) [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE) ![TypeScript](https://img.shields.io/badge/TypeScript-3178C6?logo=typescript&logoColor=white)
+
+
 面向制造质量异常的调查 Agent 工作台：把一次异常调查从自由对话升级为 **S0–S7 显式状态机 + 假设账本 + 证据链 + 人审门禁 + 可回放 Trace**，每一步结论都有证据、可审计、可恢复。
 
 **在线演示：https://lyocearn.top/qualisleuth/**（演示模式，合成数据，无需登录）
